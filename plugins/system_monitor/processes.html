@@ -1,0 +1,13 @@
+<div id="processes-content">{{PROCESSES}}</div>
+<script>
+  (function () {
+    const content = document.getElementById('processes-content');
+    const params = new URLSearchParams(window.location.search);
+    window.zbcLive.params.sort = params.get('sort') || 'pid';
+    window.zbcLive.params.dir = params.get('dir') || 'asc';
+    // The process list arrives with the shared live poll; no second request.
+    window.zbcLive.on('processes', function (data) {
+      if (data && data.html) content.innerHTML = data.html;
+    });
+  })();
+</script>

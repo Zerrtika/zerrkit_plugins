@@ -1,0 +1,23 @@
+<span id="app-usage" class="badge badge-soft badge-info" title="{{TITLE}}">{{USAGE}}</span>
+<script>
+  (function () {
+    const badge = document.getElementById('app-usage');
+    if (!badge) return;
+    function formatBytes(bytes) {
+      const value = Number(bytes) || 0;
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let size = value;
+      let unit = 0;
+      while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
+      return size.toFixed(unit === 0 ? 0 : 1) + ' ' + units[unit];
+    }
+    // Updated by the shared live poll; no separate /api/app-usage request.
+    window.zbcLive.on('app_usage', function (data) {
+      badge.textContent = 'CPU ' + Number(data.cpu_percent).toFixed(1) +
+        '% · RAM ' + formatBytes(data.memory_bytes);
+      badge.className = 'badge badge-soft badge-info';
+      badge.title = 'Control panel PID ' + data.pid + ' — CPU and RAM usage';
+    });
+    // The badge disappears with the hook when System Monitor is disabled.
+  })();
+</script>

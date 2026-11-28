@@ -1,0 +1,53 @@
+{
+  "key": "system_monitor",
+  "name": "System Monitor",
+  "description": "Built-in dashboard pages: host/app/plugin resource usage and a sortable process list. Also supplies the navbar usage badge.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "" },
+    "linux": { "launcher": "" },
+    "macos": { "launcher": "" }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "hooks": {
+    "navbar": {
+      "template": "navbar_usage.html",
+      "handler": "navbar_usage"
+    }
+  },
+  "pages": {
+    "resources": {
+      "path": "/resources",
+      "title": "Resources",
+      "nav": "Resources",
+      "icon": "chip",
+      "template": "resources.html",
+      "handler": "render_resources",
+      "kind": "html"
+    },
+    "processes": {
+      "path": "/processes",
+      "title": "Processes",
+      "nav": "Processes",
+      "icon": "list",
+      "template": "processes.html",
+      "handler": "render_processes",
+      "kind": "html",
+      "live": "processes"
+    },
+    "app_usage": {
+      "path": "/api/app-usage",
+      "title": "App usage",
+      "nav": "",
+      "handler": "app_usage",
+      "kind": "json"
+    }
+  }
+}

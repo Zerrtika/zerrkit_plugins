@@ -1,0 +1,28 @@
+{
+  "plugins": [
+    {
+      "key": "simplereverseproxy",
+      "name": "SimpleReverseProxy",
+      "description": "Small local reverse proxy; source and target addresses are configurable.",
+      "version": "0.0.1",
+      "zip": "archives/simplereverseproxy.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "system_monitor",
+      "name": "System Monitor",
+      "description": "Resource/process pages and the live navbar usage badge.",
+      "version": "0.0.1",
+      "zip": "archives/system_monitor.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "win11gamingtoolkit",
+      "name": "Win11GamingToolkit",
+      "description": "Windows 11 gaming tweaks, DNS checker and performance meter in one sidebar dropdown.",
+      "version": "0.0.1",
+      "zip": "archives/Win11GamingToolkit.zip",
+      "platforms": ["windows"]
+    }
+  ]
+}

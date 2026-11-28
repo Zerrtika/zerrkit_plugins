@@ -1,0 +1,30 @@
+{
+  "key": "simplereverseproxy",
+  "name": "SimpleReverseProxy",
+  "description": "A small local reverse proxy. Set the source and target addresses on the Configure page before starting.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": {
+      "launcher": "python main.py",
+      "requirements": [{ "name": "Python 3", "command": "python" }]
+    },
+    "linux": {
+      "launcher": "python3 main.py",
+      "requirements": [{ "name": "Python 3", "command": "python3" }]
+    },
+    "macos": {
+      "launcher": "python3 main.py",
+      "requirements": [{ "name": "Python 3", "command": "python3" }]
+    }
+  },
+  "requirements": [],
+  "type": "service",
+  "config": {
+    "source_host": "",
+    "source_port": "",
+    "target_host": "",
+    "target_port": ""
+  },
+  "show_json_config": false
+}

@@ -1,0 +1,118 @@
+{
+  "key": "win11gamingtoolkit",
+  "name": "Win11GamingToolkit",
+  "description": "Windows 11 gaming toolkit: host overview, tweak recommendations, library/service/telemetry controls, DNS latency checks and a per-process performance meter in one sidebar dropdown.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "" }
+  },
+  "requirements": [
+    { "name": "PowerShell", "command": "powershell" }
+  ],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "pages": {
+    "overview": {
+      "path": "/win11-gaming",
+      "title": "Win11GamingToolkit · Overview",
+      "nav": "Overview",
+      "icon": "chip",
+      "group": "Win11GamingToolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "overview.html",
+      "handler": "render_overview"
+    },
+    "settings": {
+      "path": "/win11-gaming/settings",
+      "title": "Win11GamingToolkit · Settings",
+      "nav": "Settings",
+      "group": "Win11GamingToolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
+    "libraries": {
+      "path": "/win11-gaming/libraries",
+      "title": "Win11GamingToolkit · Libraries",
+      "nav": "Libraries",
+      "group": "Win11GamingToolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "libraries.html",
+      "handler": "render_libraries"
+    },
+    "services": {
+      "path": "/win11-gaming/services",
+      "title": "Win11GamingToolkit · Services",
+      "nav": "Services",
+      "group": "Win11GamingToolkit",
+      "order": 3,
+      "kind": "html",
+      "template": "services.html",
+      "handler": "render_services"
+    },
+    "telemetry": {
+      "path": "/win11-gaming/telemetry",
+      "title": "Win11GamingToolkit · Telemetry",
+      "nav": "Telemetry",
+      "group": "Win11GamingToolkit",
+      "order": 4,
+      "kind": "html",
+      "template": "telemetry.html",
+      "handler": "render_telemetry"
+    },
+    "dns": {
+      "path": "/win11-gaming-dns",
+      "title": "Win11GamingToolkit · DNS Checker",
+      "nav": "DNS Checker",
+      "icon": "list",
+      "group": "Win11GamingToolkit",
+      "order": 5,
+      "kind": "html",
+      "template": "dns.html",
+      "handler": "render_dns"
+    },
+    "monitor": {
+      "path": "/win11-gaming-performance",
+      "title": "Win11GamingToolkit · Performance Meter",
+      "nav": "Performance Meter",
+      "icon": "chip",
+      "group": "Win11GamingToolkit",
+      "order": 6,
+      "kind": "html",
+      "template": "monitor.html",
+      "handler": "render_monitor"
+    },
+    "apply": {
+      "path": "/api/gaming-tweaks/apply",
+      "title": "Apply a tweak",
+      "kind": "json",
+      "handler": "api_apply"
+    },
+    "process_list": {
+      "path": "/api/gaming-performance/processes",
+      "title": "Running processes",
+      "kind": "json",
+      "handler": "api_processes"
+    },
+    "sample": {
+      "path": "/api/gaming-performance/sample",
+      "title": "Latest performance sample",
+      "kind": "json",
+      "handler": "api_sample"
+    },
+    "perf_settings": {
+      "path": "/api/gaming-performance/settings",
+      "title": "Change monitor settings",
+      "kind": "json",
+      "handler": "api_settings"
+    }
+  }
+}
