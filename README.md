@@ -29,13 +29,19 @@ Alternatively, download an archive and upload it at `/plugins/install`.
    it under `archives/`.
 3. Add or update the entry in `marketplace.json`, pointing `zip` at
    `archives/<name>.zip`. Bump `version` so installed users see an update.
-4. `[PLACEHOLDER: describe review / contribution policy]`
+4. Open a pull request with the plugin source, archive and catalog entry.
+   Contributions are reviewed before they are published; follow the
+   [toolkit extension guide](https://github.com/Zerrtika/ZerrKit/blob/main/docs/plugins.md)
+   (`zerrkit/docs/plugins.md`) for the manifest format and rules.
 
 ## Support the creator
 
-- `[PLACEHOLDER: add GitHub Sponsors / Ko-fi / Patreon link]`
-- `[PLACEHOLDER: add contact or donation links]`
+- Ko-fi: <https://ko-fi.com/zerrtika>
+- Star the project: <https://github.com/Zerrtika/ZerrKit>
+- Other donation options are listed in the
+  [app README](https://github.com/Zerrtika/ZerrKit#support-the-creator).
 
 ## Credits
 
-- `[PLACEHOLDER: list per-plugin authors and licences]`
+- Plugins in this repository are authored by the ZerrKit project unless a
+  plugin folder says otherwise.
