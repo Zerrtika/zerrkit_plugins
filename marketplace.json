@@ -4,7 +4,7 @@
       "key": "simplereverseproxy",
       "name": "SimpleReverseProxy",
       "description": "Small local reverse proxy; source and target addresses are configurable. Its homepage card is contributed through the shared widget hook.",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "zip": "archives/simplereverseproxy.zip",
       "platforms": ["windows", "linux", "macos"]
     },
