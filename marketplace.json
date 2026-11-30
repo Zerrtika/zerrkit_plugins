@@ -39,6 +39,14 @@
       "version": "0.0.12",
       "zip": "archives/ReverseProxyToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "ddns_toolkit",
+      "name": "DDNS Toolkit",
+      "description": "Toolkit to manage DDNS endpoints with Spaceship, Cloudflare, DuckDNS or No-IP: sync interval selector, environment variables, a scheduler job with run results/logs and a homepage status widget.",
+      "version": "0.0.1",
+      "zip": "archives/DDNSToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
     }
   ]
 }

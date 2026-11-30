@@ -7,15 +7,30 @@
   "platforms": {
     "windows": {
       "launcher": "python main.py",
-      "requirements": [{ "name": "Python 3", "command": "python" }]
+      "requirements": [
+        {
+          "name": "Python 3",
+          "command": "python"
+        }
+      ]
     },
     "linux": {
       "launcher": "python3 main.py",
-      "requirements": [{ "name": "Python 3", "command": "python3" }]
+      "requirements": [
+        {
+          "name": "Python 3",
+          "command": "python3"
+        }
+      ]
     },
     "macos": {
       "launcher": "python3 main.py",
-      "requirements": [{ "name": "Python 3", "command": "python3" }]
+      "requirements": [
+        {
+          "name": "Python 3",
+          "command": "python3"
+        }
+      ]
     }
   },
   "requirements": [],
