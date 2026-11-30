@@ -1,0 +1,118 @@
+{
+  "key": "docker_toolkit",
+  "name": "Docker Toolkit",
+  "description": "Manage host Docker containers, Compose projects (with a file editor), volumes, networks and paths from one sidebar dropdown.",
+  "version": "0.0.16",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "", "requirements": ["docker"] },
+    "linux": { "launcher": "", "requirements": ["docker"] },
+    "macos": { "launcher": "", "requirements": ["docker"] }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "hooks": {
+    "home_widgets": {
+      "template": "home_widget.html",
+      "handler": "home_widget"
+    }
+  },
+  "pages": {
+    "containers": {
+      "path": "/docker/containers",
+      "title": "Docker Toolkit · Containers",
+      "nav": "Containers",
+      "icon": "list",
+      "group": "Docker Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "containers.html",
+      "handler": "render_containers"
+    },
+    "compose": {
+      "path": "/docker/compose",
+      "title": "Docker Toolkit · Compose",
+      "nav": "Compose",
+      "icon": "chip",
+      "group": "Docker Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "compose.html",
+      "handler": "render_compose"
+    },
+    "volumes": {
+      "path": "/docker/volumes",
+      "title": "Docker Toolkit · Volumes",
+      "nav": "Volumes",
+      "icon": "chip",
+      "group": "Docker Toolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "volumes.html",
+      "handler": "render_volumes"
+    },
+    "networks": {
+      "path": "/docker/networks",
+      "title": "Docker Toolkit · Networks",
+      "nav": "Networks",
+      "icon": "chip",
+      "group": "Docker Toolkit",
+      "order": 3,
+      "kind": "html",
+      "template": "networks.html",
+      "handler": "render_networks"
+    },
+    "settings": {
+      "path": "/docker/settings",
+      "title": "Docker Toolkit · Settings",
+      "nav": "Settings",
+      "icon": "list",
+      "group": "Docker Toolkit",
+      "order": 4,
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
+    "api_containers": {
+      "path": "/api/docker/containers",
+      "title": "Container actions",
+      "kind": "json",
+      "handler": "api_containers"
+    },
+    "api_compose": {
+      "path": "/api/docker/compose",
+      "title": "Compose actions and file editor",
+      "kind": "json",
+      "handler": "api_compose"
+    },
+    "api_volumes": {
+      "path": "/api/docker/volumes",
+      "title": "Volume actions",
+      "kind": "json",
+      "handler": "api_volumes"
+    },
+    "api_networks": {
+      "path": "/api/docker/networks",
+      "title": "Network actions",
+      "kind": "json",
+      "handler": "api_networks"
+    },
+    "api_settings": {
+      "path": "/api/docker/settings",
+      "title": "Docker Toolkit settings",
+      "kind": "json",
+      "handler": "api_settings"
+    },
+    "api_service": {
+      "path": "/api/docker/service",
+      "title": "Docker service status/start",
+      "kind": "json",
+      "handler": "api_service"
+    }
+  }
+}

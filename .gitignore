@@ -5,3 +5,4 @@ __pycache__/
 .panel-config.json
 plugins/*/monitor.json
 plugins/*/dns_settings.json
+runtime/

@@ -1,0 +1,91 @@
+{
+  "key": "reverse_proxy_toolkit",
+  "name": "Reverse Proxy Toolkit",
+  "description": "Deploy Caddy and HAProxy through Docker Compose. Per-proxy port/network selectors, env variables, config file editor, additional files and a Caddy plugin builder. Requires Docker Toolkit.",
+  "version": "0.0.12",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "", "requirements": ["docker"] },
+    "linux": { "launcher": "", "requirements": ["docker"] },
+    "macos": { "launcher": "", "requirements": ["docker"] }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "dependencies": ["docker_toolkit"],
+  "hooks": {
+    "home_widgets": {
+      "template": "home_widget.html",
+      "handler": "home_widget"
+    }
+  },
+  "pages": {
+    "caddy": {
+      "path": "/proxy/caddy",
+      "title": "Reverse Proxy Toolkit · Caddy",
+      "nav": "Caddy",
+      "icon": "chip",
+      "group": "Reverse Proxy Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "proxy.html",
+      "handler": "render_caddy"
+    },
+    "haproxy": {
+      "path": "/proxy/haproxy",
+      "title": "Reverse Proxy Toolkit · HAProxy",
+      "nav": "HAProxy",
+      "icon": "chip",
+      "group": "Reverse Proxy Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "proxy.html",
+      "handler": "render_haproxy"
+    },
+    "settings": {
+      "path": "/proxy/settings",
+      "title": "Reverse Proxy Toolkit · Global settings",
+      "nav": "Global settings",
+      "icon": "list",
+      "group": "Reverse Proxy Toolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
+    "api_config": {
+      "path": "/api/proxy/config",
+      "title": "Proxy configuration",
+      "kind": "json",
+      "handler": "api_config"
+    },
+    "api_files": {
+      "path": "/api/proxy/files",
+      "title": "Additional proxy files",
+      "kind": "json",
+      "handler": "api_files"
+    },
+    "api_deploy": {
+      "path": "/api/proxy/deploy",
+      "title": "Proxy deployment",
+      "kind": "json",
+      "handler": "api_deploy"
+    },
+    "api_container": {
+      "path": "/api/proxy/container",
+      "title": "Existing proxy containers",
+      "kind": "json",
+      "handler": "api_container"
+    },
+    "api_settings": {
+      "path": "/api/proxy/settings",
+      "title": "Reverse Proxy Toolkit global settings",
+      "kind": "json",
+      "handler": "api_settings"
+    }
+  }
+}

@@ -3,16 +3,16 @@
     {
       "key": "simplereverseproxy",
       "name": "SimpleReverseProxy",
-      "description": "Small local reverse proxy; source and target addresses are configurable.",
-      "version": "0.0.1",
+      "description": "Small local reverse proxy; source and target addresses are configurable. Its homepage card is contributed through the shared widget hook.",
+      "version": "0.0.2",
       "zip": "archives/simplereverseproxy.zip",
       "platforms": ["windows", "linux", "macos"]
     },
     {
       "key": "system_monitor",
       "name": "System Monitor",
-      "description": "Resource/process pages and the live navbar usage badge.",
-      "version": "0.0.1",
+      "description": "Resource/process pages and the live navbar usage badge; helper shells run hidden so the GUI never flashes a console.",
+      "version": "0.0.2",
       "zip": "archives/system_monitor.zip",
       "platforms": ["windows", "linux", "macos"]
     },
@@ -23,6 +23,22 @@
       "version": "0.0.1",
       "zip": "archives/Win11GamingToolkit.zip",
       "platforms": ["windows"]
+    },
+    {
+      "key": "docker_toolkit",
+      "name": "Docker Toolkit",
+      "description": "Card-based manager for host containers, Compose projects (linted YAML/.env editor), volumes (driver selector, advanced host path/options/labels) and networks; checks the daemon and offers to start it. Caddy/HAProxy containers stay read-only with a link to Reverse Proxy Toolkit.",
+      "version": "0.0.16",
+      "zip": "archives/DockerToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "reverse_proxy_toolkit",
+      "name": "Reverse Proxy Toolkit",
+      "description": "Deploy Caddy and HAProxy with Docker Compose: port selector, env editor, linted Caddyfile/haproxy.cfg editors with autocomplete and syntax highlighting, extra files and Caddy plugins. Detects/manages leftover containers and legacy config from plugin updates (per-proxy). Requires Docker Toolkit.",
+      "version": "0.0.12",
+      "zip": "archives/ReverseProxyToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
     }
   ]
 }

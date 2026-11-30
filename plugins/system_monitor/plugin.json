@@ -2,7 +2,7 @@
   "key": "system_monitor",
   "name": "System Monitor",
   "description": "Built-in dashboard pages: host/app/plugin resource usage and a sortable process list. Also supplies the navbar usage badge.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "author": "Zerrtika",
   "platforms": {
     "windows": { "launcher": "" },

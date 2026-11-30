@@ -5,8 +5,8 @@ a modular toolkit for power users with a growing number of extensions/plugins.
 This repository is its marketplace: it holds the published catalog, extension
 sources and ready-to-install archives shown on the toolkit's
 `/plugins/marketplace` page. Nothing is built in, so this is where
-SimpleReverseProxy, System Monitor and the optional Windows toolkit
-(Win11GamingToolkit) live.
+SimpleReverseProxy, System Monitor, Docker Toolkit, Reverse Proxy Toolkit and
+the optional Windows toolkit (Win11GamingToolkit) live.
 
 ## What is here
 

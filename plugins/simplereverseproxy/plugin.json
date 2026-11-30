@@ -2,7 +2,7 @@
   "key": "simplereverseproxy",
   "name": "SimpleReverseProxy",
   "description": "A small local reverse proxy. Set the source and target addresses on the Configure page before starting.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "author": "Zerrtika",
   "platforms": {
     "windows": {
@@ -26,5 +26,12 @@
     "target_host": "",
     "target_port": ""
   },
-  "show_json_config": false
+  "show_json_config": false,
+  "home_widget_only": true,
+  "hooks": {
+    "home_widgets": {
+      "template": "home_widget.html",
+      "handler": "home_widget"
+    }
+  }
 }

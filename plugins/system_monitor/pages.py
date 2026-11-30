@@ -47,8 +47,11 @@ def _human_command(*parts: str) -> list[str] | None:
 
 
 def _run(argv: list[str], timeout: float = 8.0) -> str:
+    # The GUI runs without a console; hide helper shells so the 5-second live
+    # poll never flashes an empty PowerShell/cmd window on the desktop.
     result = subprocess.run(
-        argv, capture_output=True, text=True, timeout=timeout, check=False
+        argv, capture_output=True, text=True, timeout=timeout, check=False,
+        **host.hidden_process_kwargs(),
     )
     return result.stdout
 

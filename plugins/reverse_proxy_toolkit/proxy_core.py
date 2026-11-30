@@ -1,0 +1,590 @@
+"""Shared state, validation and Compose generation for Reverse Proxy Toolkit.
+
+Only Caddy and HAProxy are implemented; Nginx and Traefik are intentionally
+absent and will be added separately. All Docker interaction uses fixed argv
+lists through ``subprocess.run`` with ``shell=False``. Proxy keys come from the
+``PROXIES`` registry, never from user input, and every other value is validated
+before it reaches a command, a Compose file or a state file. Generated Compose
+files carry a marker that keeps them out of Docker Toolkit's Compose page.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+PLUGIN_ROOT = HERE.parent.parent  # zerrkit_plugins/ for an installed plugin
+_DATA_OVERRIDE = os.environ.get("ZBCP_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_DATA_OVERRIDE).resolve() if _DATA_OVERRIDE else PLUGIN_ROOT / "runtime"
+) / "plugin_data" / "reverse_proxy_toolkit"
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+# State lives outside the plugin folder: marketplace updates delete and replace
+# that folder, while runtime data must survive them.
+STATE_FILE = DATA_DIR / "state.json"
+PROJECTS = DATA_DIR / "projects"
+MANAGED_MARKER = "zerrkit.managed_by: reverse_proxy_toolkit"
+
+
+def _migrate_legacy_data() -> None:
+    """Move state/projects written by older versions out of the plugin folder."""
+    legacy_state = HERE / "state.json"
+    if legacy_state.is_file() and not STATE_FILE.is_file():
+        try:
+            shutil.copy2(legacy_state, STATE_FILE)
+            legacy_state.unlink()
+        except OSError:
+            pass
+    legacy_projects = HERE / "projects"
+    if legacy_projects.is_dir() and not PROJECTS.exists():
+        try:
+            shutil.move(str(legacy_projects), str(PROJECTS))
+        except OSError:
+            pass
+
+
+_migrate_legacy_data()
+
+
+def legacy_files(proxy: str | None = None) -> list[dict[str, str]]:
+    """Config/project files left in the plugin folder by an older version.
+
+    With ``proxy`` set, only that proxy's project files plus the shared
+    ``state.json`` are returned, so the HAProxy page shows HAProxy files and
+    the Caddy page shows Caddy files.
+    """
+    candidates = [HERE / "state.json"]
+    old_projects = HERE / "projects"
+    if old_projects.is_dir():
+        candidates.extend(
+            path for path in sorted(old_projects.rglob("*"))
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+    if proxy in PROXIES:
+        prefix = f"projects/{proxy}/"
+        candidates = [
+            path for path in candidates
+            if path.name == "state.json"
+            or path.relative_to(HERE).as_posix().startswith(prefix)
+        ]
+    found: list[dict[str, str]] = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            modified = datetime.fromtimestamp(path.stat().st_mtime).strftime(
+                "%Y-%m-%d %H:%M"
+            )
+        except OSError:
+            modified = "—"
+        found.append({
+            "path": path.relative_to(HERE).as_posix(),
+            "name": path.name,
+            "size": str(path.stat().st_size),
+            "modified": modified,
+        })
+    return found
+
+
+def import_legacy_files(proxy: str | None = None) -> tuple[int, list[str]]:
+    """Copy legacy config/project files into the persistent data root."""
+    copied: list[str] = []
+    for item in legacy_files(proxy):
+        source = HERE / item["path"]
+        target = DATA_DIR / item["path"]
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            copied.append(item["path"])
+        except OSError:
+            continue
+    return len(copied), copied
+
+
+_LOCK = threading.RLock()
+
+# Fixed registry of the two implemented proxies. Request values can only select
+# one of these keys.
+PROXIES: dict[str, dict[str, Any]] = {
+    "caddy": {
+        "name": "Caddy",
+        "image": "caddy:2",
+        "config_file": "Caddyfile",
+        "container_path": "/etc/caddy/Caddyfile",
+        "extra_path": "/etc/caddy/extra",
+        "ports": ["80:80", "443:443"],
+        "data_path": "/data",
+    },
+    "haproxy": {
+        "name": "HAProxy",
+        "image": "haproxy:3.0-alpine",
+        "config_file": "haproxy.cfg",
+        "container_path": "/usr/local/etc/haproxy/haproxy.cfg",
+        "extra_path": "/usr/local/etc/haproxy/extra",
+        "ports": ["80:80", "443:443"],
+        "data_path": "",
+    },
+}
+
+_NETWORK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}(?::[A-Za-z0-9._-]{1,64})?$")
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_VALUE_RE = re.compile(r"^[^\r\n]{0,500}$")
+# Go module path, optionally pinned with @version, as accepted by xcaddy --with.
+_PLUGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@+~=-]{0,199}$")
+_PORT_RE = re.compile(r"^(\d{1,5}):(\d{1,5})(?:/(tcp|udp))?$")
+_REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+_MAX_FILE_BYTES = 200_000
+
+
+def _defaults() -> dict[str, Any]:
+    proxies: dict[str, Any] = {}
+    for key, meta in PROXIES.items():
+        proxies[key] = {
+            "enabled": False,
+            "image": meta["image"],
+            "plugins": [],          # Caddy xcaddy --with module paths
+            "env": {},
+            "config": "",
+            "ports": list(meta["ports"]),
+            "files": {},            # extra project files: relative path -> text
+        }
+    return {
+        "global": {
+            "network": "proxy",
+            "email": "",
+            "data_root": str(HERE / "data"),
+            "auto_deploy": False,
+        },
+        "proxies": proxies,
+    }
+
+
+# --- state ---------------------------------------------------------------------
+
+def state() -> dict[str, Any]:
+    with _LOCK:
+        data = _defaults()
+        try:
+            if STATE_FILE.is_file():
+                stored = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(stored, dict):
+                    if isinstance(stored.get("global"), dict):
+                        data["global"].update(stored["global"])
+                    if isinstance(stored.get("proxies"), dict):
+                        for key, value in stored["proxies"].items():
+                            if key in data["proxies"] and isinstance(value, dict):
+                                # Only copy fields the current schema still has;
+                                # old endpoints/upstream/network values are ignored.
+                                for field in data["proxies"][key]:
+                                    if field in value:
+                                        data["proxies"][key][field] = value[field]
+        except (OSError, ValueError):
+            pass
+        data["global"]["data_root"] = str(
+            Path(str(data["global"]["data_root"])).expanduser()
+        )
+        # Normalise older state files from previous schema versions.
+        for config in data["proxies"].values():
+            if isinstance(config.get("plugins"), str):
+                config["plugins"] = config["plugins"].split()
+            if not isinstance(config.get("plugins"), list):
+                config["plugins"] = []
+            if not isinstance(config.get("files"), dict):
+                config["files"] = {}
+        return data
+
+
+def write_state(data: dict[str, Any]) -> None:
+    with _LOCK:
+        STATE_FILE.write_text(
+            json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+
+def proxy_config(proxy: str) -> dict[str, Any]:
+    return state()["proxies"][proxy]
+
+
+# --- input helpers and validation ----------------------------------------------
+
+def _value(payload: dict[str, list[str]], key: str, default: str = "") -> str:
+    values = payload.get(key) or []
+    return str(values[0]) if values else default
+
+
+def _values(payload: dict[str, list[str]], key: str) -> list[str]:
+    return [str(item) for item in (payload.get(key) or [])]
+
+
+def _lines(value: Any, limit: int, pattern: re.Pattern[str], label: str) -> list[str]:
+    result: list[str] = []
+    for raw in str(value or "").splitlines():
+        item = raw.strip()
+        if not item:
+            continue
+        if len(result) >= limit or not pattern.match(item):
+            raise ValueError(f"Invalid {label}: {item[:80]}")
+        result.append(item)
+    return result
+
+
+def safe_relative(value: str, label: str = "file") -> Path:
+    """Validate a relative path inside a proxy project."""
+    text = str(value or "").strip().replace("\\", "/")
+    if not text or len(text) > 200 or text.startswith("/") or not _REL_RE.match(text):
+        raise ValueError(f"Invalid {label} name.")
+    parts = text.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Invalid {label} name.")
+    return Path(*parts)
+
+
+def _ports_from_form(payload: dict[str, list[str]], current: list[str]) -> list[str]:
+    hosts = _values(payload, "port_host")
+    containers = _values(payload, "port_container")
+    protocols = _values(payload, "port_protocol")
+    if not hosts and not containers:
+        # Accept the older newline textarea during an update.
+        return _lines(_value(payload, "ports", "\n".join(current)), 12, _PORT_RE, "port mapping")
+    result: list[str] = []
+    for index, host in enumerate(hosts):
+        host, container = host.strip(), (
+            containers[index].strip() if index < len(containers) else host.strip()
+        )
+        if not host and not container:
+            continue
+        if not host.isdigit() or not container.isdigit():
+            raise ValueError("Port numbers must be numeric.")
+        if not 1 <= int(host) <= 65535 or not 1 <= int(container) <= 65535:
+            raise ValueError("Ports must be between 1 and 65535.")
+        protocol = protocols[index].strip().lower() if index < len(protocols) else "tcp"
+        if protocol not in {"tcp", "udp"}:
+            raise ValueError("Invalid port protocol.")
+        suffix = f"/{protocol}" if protocol == "udp" else ""
+        result.append(f"{int(host)}:{int(container)}{suffix}")
+    if not result:
+        raise ValueError("Add at least one port mapping.")
+    if len(result) > 12:
+        raise ValueError("At most 12 port mappings are supported.")
+    return result
+
+
+def validate_proxy_changes(proxy: str, payload: dict[str, list[str]]) -> dict[str, Any]:
+    """Build a fully validated proxy config from form fields."""
+    current = state()["proxies"][proxy]
+    changes: dict[str, Any] = dict(current)
+
+    image = _value(payload, "image", current["image"]).strip()
+    if not _IMAGE_RE.match(image):
+        raise ValueError("Invalid container image name.")
+    changes["image"] = image
+
+    changes["ports"] = _ports_from_form(payload, current["ports"])
+
+    if proxy == "caddy":
+        plugins = [item.strip() for item in _values(payload, "plugin")]
+        if not plugins and "plugin" not in payload:
+            # No plugin fields were submitted (an empty repeatable input sends
+            # nothing). Keep what was already saved, accepting the older string
+            # format as well.
+            stored = current["plugins"]
+            plugins = list(stored) if isinstance(stored, list) else str(stored or "").split()
+        plugins = [item for item in plugins if item]
+        if len(plugins) > 10:
+            raise ValueError("At most 10 Caddy plugins are supported.")
+        for item in plugins:
+            if not _PLUGIN_RE.match(item):
+                raise ValueError(f"Invalid Caddy plugin module: {item[:80]}")
+        changes["plugins"] = plugins
+    else:
+        changes["plugins"] = []
+
+    env: dict[str, str] = {}
+    keys = _values(payload, "env_key")
+    values = _values(payload, "env_value")
+    for index, key in enumerate(keys[:30]):
+        key = key.strip()
+        value = values[index] if index < len(values) else ""
+        if not key:
+            continue
+        if not _ENV_KEY_RE.match(key) or not _ENV_VALUE_RE.match(value):
+            raise ValueError(f"Invalid environment variable: {key[:80]}")
+        env[key] = value
+    changes["env"] = env
+
+    config = _value(payload, "config", current["config"])
+    if len(config.encode("utf-8")) > _MAX_FILE_BYTES:
+        raise ValueError("Configuration file is too large (200 KB limit).")
+    changes["config"] = config
+    return changes
+
+
+def validate_global_changes(payload: dict[str, list[str]]) -> dict[str, Any]:
+    current = state()["global"]
+    changes: dict[str, Any] = dict(current)
+    network = _value(payload, "network", current["network"]).strip()
+    if not _NETWORK_RE.match(network):
+        raise ValueError("Invalid default Docker network name.")
+    changes["network"] = network
+    email = _value(payload, "email", current["email"]).strip()
+    if email and (len(email) > 200 or "\n" in email or "@" not in email):
+        raise ValueError("Invalid ACME email address.")
+    changes["email"] = email
+    root = _value(payload, "data_root", current["data_root"]).strip()
+    if not root or len(root) > 500 or "\n" in root or "\x00" in root:
+        raise ValueError("Invalid data path.")
+    changes["data_root"] = str(Path(root).expanduser().resolve())
+    changes["auto_deploy"] = _value(payload, "auto_deploy", "") in {"1", "true", "on", "yes"}
+    return changes
+
+
+# --- generated files -----------------------------------------------------------
+
+def default_config(proxy: str, changes: dict[str, Any], glob: dict[str, Any]) -> str:
+    """A minimal, valid starter config for the empty editor."""
+    if proxy == "caddy":
+        return (
+            "{\n"
+            f"    email {glob.get('email') or 'admin@example.com'}\n"
+            "}\n\n"
+            ":80 {\n"
+            '    respond "Hello from Caddy"\n'
+            "}\n"
+        )
+
+    container_port = changes["ports"][0].split(":")[-1].split("/")[0] if changes["ports"] else "80"
+    return (
+        "global\n"
+        "    daemon\n\n"
+        "defaults\n"
+        "    mode http\n"
+        "    timeout connect 5s\n"
+        "    timeout client 30s\n"
+        "    timeout server 30s\n\n"
+        "frontend fe\n"
+        f"    bind *:{container_port}\n"
+        "    default_backend be\n\n"
+        "backend be\n"
+        "    server app 127.0.0.1:8080 check\n"
+    )
+
+
+def caddyfile_from_plugins(plugins: list[str]) -> str:
+    """Example Dockerfile produced by the Caddy plugin builder form."""
+    lines = ["FROM caddy:2-builder AS builder", "RUN xcaddy build \\"]
+    for index, plugin in enumerate(plugins):
+        suffix = " \\" if index < len(plugins) - 1 else ""
+        lines.append(f"    --with {plugin}{suffix}")
+    lines += ["", "FROM caddy:2", "COPY --from=builder /usr/bin/caddy /usr/bin/caddy"]
+    return "\n".join(lines) + "\n"
+
+
+def compose_text(proxy: str, changes: dict[str, Any], glob: dict[str, Any]) -> str:
+    meta = PROXIES[proxy]
+    network = glob["network"]
+    plugins = changes["plugins"] if proxy == "caddy" else []
+    lines = [
+        f"# {MANAGED_MARKER}",
+        f"# Generated by ZerrKit Reverse Proxy Toolkit for {meta['name']}.",
+        "services:",
+        f"  {proxy}:",
+        f"    container_name: zbc-proxy-{proxy}",
+        "    restart: unless-stopped",
+    ]
+    if plugins:
+        lines += ["    build:", "      context: .", "      dockerfile: Dockerfile"]
+    else:
+        lines.append(f"    image: {changes['image']}")
+    if changes["ports"]:
+        lines.append("    ports:")
+        for mapping in changes["ports"]:
+            lines.append(f'      - "{mapping}"')
+    if changes["env"]:
+        lines += ["    env_file:", "      - .env"]
+    lines += [
+        "    volumes:",
+        f'      - ./{meta["config_file"]}:{meta["container_path"]}:ro',
+    ]
+    if changes["files"]:
+        lines.append(f'      - ./extra:{meta["extra_path"]}:ro')
+    if meta["data_path"]:
+        data_dir = Path(glob["data_root"]) / proxy
+        data_dir.mkdir(parents=True, exist_ok=True)
+        lines.append(f'      - {data_dir}:{meta["data_path"]}')
+    lines += [
+        "    labels:",
+        "      - zerrkit.managed_by=reverse_proxy_toolkit",
+        "    networks:",
+        f"      - {network}",
+        "",
+        "networks:",
+        f"  {network}:",
+        "    external: true",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def env_text(changes: dict[str, Any]) -> str:
+    lines = []
+    for key, value in changes["env"].items():
+        escaped = value.replace('"', '\\"')
+        lines.append(f'{key}="{escaped}"' if " " in value else f"{key}={value}")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def write_project_files(
+    proxy: str, changes: dict[str, Any], glob: dict[str, Any], *, generate: bool = False
+) -> Path:
+    """Write the Compose project for one proxy and return its directory."""
+    directory = PROJECTS / proxy  # fixed path: no request data reaches here
+    directory.mkdir(parents=True, exist_ok=True)
+    meta = PROXIES[proxy]
+    config_file = directory / meta["config_file"]
+    if generate or not changes["config"].strip():
+        config_file.write_text(default_config(proxy, changes, glob), encoding="utf-8")
+    else:
+        config_file.write_text(changes["config"], encoding="utf-8")
+
+    extra = directory / "extra"
+    extra.mkdir(exist_ok=True)
+    for existing in extra.rglob("*"):
+        if existing.is_file():
+            relative = existing.relative_to(extra).as_posix()
+            if relative not in changes["files"]:
+                existing.unlink()
+    for name, content in changes["files"].items():
+        target = extra / safe_relative(name, "file")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    (directory / ".env").write_text(env_text(changes), encoding="utf-8")
+    (directory / "compose.yaml").write_text(compose_text(proxy, changes, glob), encoding="utf-8")
+    dockerfile = directory / "Dockerfile"
+    if proxy == "caddy" and changes["plugins"]:
+        dockerfile.write_text(caddyfile_from_plugins(changes["plugins"]), encoding="utf-8")
+    else:
+        dockerfile.unlink(missing_ok=True)
+    return directory
+
+
+def compose_file(proxy: str) -> Path:
+    return PROJECTS / proxy / "compose.yaml"
+
+
+# --- Docker helpers -------------------------------------------------------------
+
+def binary() -> str | None:
+    return shutil.which("docker") or shutil.which("docker.exe")
+
+
+def _hidden_kwargs() -> dict[str, Any]:
+    """Hide helper consoles when the panel is launched from pythonw.exe."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
+def run(argv: list[str], timeout: int = 60) -> tuple[bool, str]:
+    try:
+        result = subprocess.run(
+            argv, capture_output=True, text=True, timeout=timeout, check=False,
+            **_hidden_kwargs(),
+        )
+        output = (result.stdout or "").strip() or (result.stderr or "").strip()
+        return result.returncode == 0, output
+    except FileNotFoundError:
+        return False, "Docker CLI not found on PATH."
+    except subprocess.TimeoutExpired:
+        return False, f"Docker command timed out after {timeout} seconds."
+    except OSError as exc:
+        return False, f"Could not run Docker: {exc}"
+
+
+def networks() -> list[str]:
+    docker = binary()
+    if not docker:
+        return []
+    ok, output = run(
+        [docker, "network", "ls", "--format", "{{.Name}}"], 15
+    )
+    return [line.strip() for line in output.splitlines() if line.strip()] if ok else []
+
+
+def compose_status(proxy: str) -> list[str]:
+    docker = binary()
+    file = compose_file(proxy)
+    if not docker or not file.is_file():
+        return []
+    ok, output = run(
+        [docker, "compose", "-f", str(file), "ps", "--format", "{{.Name}}|{{.Service}}|{{.Status}}"],
+        15,
+    )
+    return [line for line in output.splitlines() if line] if ok else []
+
+
+def compose_container_ids(proxy: str) -> set[str]:
+    """Container IDs currently owned by this proxy's Compose project."""
+    docker = binary()
+    file = compose_file(proxy)
+    if not docker or not file.is_file():
+        return set()
+    # -a matters: a stopped container still belongs to the current project and
+    # must not be mistaken for a leftover from an older install.
+    ok, output = run([docker, "compose", "-f", str(file), "ps", "-aq"], 15)
+    return {word for word in output.split() if word} if ok else set()
+
+
+def proxy_containers() -> list[dict[str, str]]:
+    """All Docker containers tagged or named as one of our proxy containers.
+
+    An update may leave a container running while the current Compose project
+    no longer owns it. Detecting them by labels/name (rather than only through
+    ``docker compose ps``) lets the plugin adopt, stop or replace them.
+    """
+    docker = binary()
+    if not docker:
+        return []
+    fmt = (
+        '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}|{{.Ports}}|'
+        '{{.Label "zerrkit.managed_by"}}|{{.Label "com.docker.compose.project"}}'
+    )
+    ok, output = run([docker, "ps", "-a", "--format", fmt], 15)
+    rows: list[dict[str, str]] = []
+    if not ok:
+        return rows
+    for line in output.splitlines():
+        parts = line.split("|", 6)
+        if len(parts) < 5:
+            continue
+        parts += [""] * (7 - len(parts))
+        identifier, name, image, status, ports, managed_by, project = parts[:7]
+        by_name = name.startswith("zbc-proxy-")
+        candidate = project.strip()
+        if candidate not in PROXIES and by_name:
+            candidate = name[len("zbc-proxy-"):]
+        owned = (
+            managed_by.strip() == "reverse_proxy_toolkit" or by_name
+            or project.strip() in PROXIES
+        )
+        rows.append({
+            "id": identifier,
+            "name": name,
+            "image": image,
+            "status": status,
+            "ports": ports,
+            "proxy": candidate if owned and candidate in PROXIES else "",
+        })
+    return rows
