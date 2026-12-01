@@ -193,7 +193,7 @@ def _endpoint_form(settings: dict[str, Any], edit_id: str) -> str:
             </p>
             <div class="card-actions">
               <button type="button" class="btn btn-sm btn-primary" onclick="zbcDdnsForm(document.getElementById('ddns-endpoint-form'), 'save_endpoint')">Save endpoint</button>
-              <a class="btn btn-sm btn-ghost" href="/ddns">Cancel</a>
+              <a class="btn btn-sm btn-ghost" href="/ddns/endpoints">Cancel</a>
             </div>
           </form>
         </div>
@@ -243,7 +243,7 @@ def _endpoint_cards(settings: dict[str, Any]) -> str:
               <dt class="text-base-content/60">Last IP</dt><dd><code>{_e(endpoint.get('last_ip') or '—')}</code></dd>
             </dl>
             <div class="card-actions flex-wrap gap-2">
-              <a class="btn btn-sm btn-ghost" href="/ddns?edit={identifier}">Edit</a>
+              <a class="btn btn-sm btn-ghost" href="/ddns/endpoints?edit={identifier}">Edit</a>
               <button type="button" class="btn btn-sm" onclick="zbcDdnsPost({{action: 'test_endpoint', id: '{identifier}'}}, true)">Sync now</button>
               <button type="button" class="btn btn-sm btn-ghost" onclick="zbcDdnsPost({{action: 'toggle_endpoint', id: '{identifier}'}}, true)">{'Disable' if endpoint.get('enabled', True) else 'Enable'}</button>
               <button type="button" class="btn btn-sm btn-error" data-confirm="Delete {domain}?" onclick="zbcDdnsPost({{action: 'delete_endpoint', id: '{identifier}'}}, true)">Delete</button>
@@ -613,7 +613,7 @@ def home_widget(query: dict[str, list[str]] | None = None) -> dict[str, str]:
           <p class="text-xs text-base-content/60">Last sync: <span data-role="ddns-last">{last_sync}</span></p>
           <p class="text-xs break-words text-base-content/60" data-role="ddns-message">{message}</p>
           <div class="card-actions justify-end">
-            <a class="btn btn-sm btn-ghost" href="/ddns">Manage endpoints</a>
+            <a class="btn btn-sm btn-ghost" href="/ddns/endpoints">Manage endpoints</a>
           </div>
         </div>
       </article>
