@@ -997,11 +997,11 @@ def _deploy(proxy: str) -> tuple[bool, str]:
     if not config["enabled"]:
         return False, f"{core.PROXIES[proxy]['name']} is disabled; enable it first."
     core.write_project_files(proxy, config, data["global"])
-    docker = core.binary()
-    if not docker:
-        return False, "Docker CLI not found on PATH."
+    compose_cmd = core.compose_command()
+    if not compose_cmd:
+        return False, "Docker CLI or docker-compose was not found on PATH."
     argv = [
-        docker, "compose", "-f", str(core.compose_file(proxy)), "up", "-d", "--remove-orphans"
+        *compose_cmd, "-f", str(core.compose_file(proxy)), "up", "-d", "--remove-orphans"
     ]
     if proxy == "caddy" and config["plugins"]:
         argv.insert(-1, "--build")
@@ -1146,9 +1146,9 @@ def api_deploy(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 names={key: core.PROXIES[key]["name"] for key in core.PROXIES},
             )
         proxy = _proxy_key(payload)
-        docker = core.binary()
-        if not docker:
-            return _fail("Docker CLI not found on PATH.")
+        compose_cmd = core.compose_command()
+        if not compose_cmd:
+            return _fail("Docker CLI or docker-compose was not found on PATH.")
         file = core.compose_file(proxy)
         if action == "status":
             return _ok("Loaded status.", text="\n".join(core.compose_status(proxy)))
@@ -1156,7 +1156,7 @@ def api_deploy(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
             if not file.is_file():
                 return _fail("No Compose project has been saved yet.")
             ok, output = core.run(
-                [docker, "compose", "-f", str(file), "logs", "--tail", "200"], 30
+                [*compose_cmd, "-f", str(file), "logs", "--tail", "200"], 30
             )
             return _ok("Loaded logs.", text=output) if ok else _fail(output)
         if action == "up":
@@ -1165,13 +1165,13 @@ def api_deploy(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
         if action == "down":
             if not file.is_file():
                 return _fail("No Compose project has been saved yet.")
-            ok, output = core.run([docker, "compose", "-f", str(file), "down"], 120)
+            ok, output = core.run([*compose_cmd, "-f", str(file), "down"], 120)
             return _ok(f"{core.PROXIES[proxy]['name']} stopped.") if ok else _fail(output)
         if action == "restart":
             data = core.state()
             core.write_project_files(proxy, data["proxies"][proxy], data["global"])
             ok, output = core.run(
-                [docker, "compose", "-f", str(file), "up", "-d", "--force-recreate"], 180
+                [*compose_cmd, "-f", str(file), "up", "-d", "--force-recreate"], 180
             )
             return _ok(f"{core.PROXIES[proxy]['name']} restarted.") if ok else _fail(output)
         return _fail("Unknown deployment action.")
@@ -1213,6 +1213,9 @@ def api_settings(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
         if action in {"deploy_all", "stop_all"}:
             if not docker:
                 return _fail("Docker CLI not found on PATH.")
+            compose_cmd = core.compose_command() if action == "stop_all" else []
+            if action == "stop_all" and not compose_cmd:
+                return _fail("Docker CLI or docker-compose was not found on PATH.")
             messages: list[str] = []
             failed = False
             for proxy in core.PROXIES:
@@ -1224,7 +1227,7 @@ def api_settings(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 else:
                     if not file.is_file():
                         continue
-                    ok, output = core.run([docker, "compose", "-f", str(file), "down"], 120)
+                    ok, output = core.run([*compose_cmd, "-f", str(file), "down"], 120)
                     message = f"{core.PROXIES[proxy]['name']} stopped." if ok else output
                 messages.append(message)
                 failed = failed or not ok

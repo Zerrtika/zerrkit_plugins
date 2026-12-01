@@ -2,8 +2,10 @@
 
 Reports host-wide CPU/memory/disk, the control panel process itself, per-plugin
 process usage, and a sortable process list. Windows data comes from CIM through
-a fixed PowerShell query; Linux reads /proc and macOS falls back to ``ps``.
-Samples are cached briefly so opening a page does not run a query per click.
+a fixed PowerShell query, Linux (Debian, Ubuntu, Fedora, Alpine and others)
+reads /proc, and macOS combines ``ps`` with ``sysctl`` / ``vm_stat``. No
+third-party tools or distro-specific packages are needed. Samples are cached
+briefly so opening a page does not run a query per click.
 
 The core app calls the ``render_*`` / ``app_usage`` handlers declared in the
 plugin manifest; this module is only loaded when the plugin is enabled.
@@ -71,6 +73,15 @@ def _percent(delta: float, elapsed: float, cpu_count: int) -> float:
     if elapsed <= 0 or cpu_count <= 0:
         return 0.0
     return round(max(0.0, delta / elapsed / cpu_count * 100), 1)
+
+
+def _sysconf(name: str, default: int) -> int:
+    """sysconf value with a safe default (musl/Alpine lacks some names)."""
+    try:
+        value = int(os.sysconf(name))
+        return value if value > 0 else default
+    except (AttributeError, OSError, ValueError):
+        return default
 
 
 # --- Windows collection ---------------------------------------------------------
@@ -175,8 +186,7 @@ def _boot_time() -> float:
 
 def _linux_collection() -> dict[str, Any]:
     cpu_count = os.cpu_count() or 1
-    clock = os.sysconf("SC_CLK_TCK") or 100
-    page_size = os.sysconf("SC_PAGE_SIZE") or 4096
+    clock = _sysconf("SC_CLK_TCK", 100)
     boot = _boot_time()
     wall = time.time()
     prior = _prev or {}
@@ -184,9 +194,10 @@ def _linux_collection() -> dict[str, Any]:
     current_cpu: dict[int, float] = {}
     processes: list[dict[str, Any]] = []
 
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
+    for entry in sorted(
+        (item for item in Path("/proc").iterdir() if item.name.isdigit()),
+        key=lambda item: int(item.name),
+    ):
         pid = int(entry.name)
         try:
             stat = (entry / "stat").read_text(encoding="utf-8")
@@ -221,20 +232,24 @@ def _linux_collection() -> dict[str, Any]:
     try:
         for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
             key, _, rest = line.partition(":")
-            if key in {"MemTotal", "MemAvailable", "MemFree"}:
+            if key in {"MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached"}:
                 mem[key] = int(rest.split()[0]) * 1024
     except OSError:
         pass
+    available = mem.get("MemAvailable")
+    if available is None:
+        # Older kernels (and minimal Alpine images) may omit MemAvailable.
+        available = mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0)
     try:
         uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
     except (OSError, ValueError, IndexError):
-        uptime = None
+        uptime = max(0.0, wall - boot) if boot else None
     _set_prev({"wall": wall, "cpu": current_cpu, "system": cpu_sample})
     return {
         "cpu_count": cpu_count,
         "cpu_percent": cpu_percent,
         "mem_total": mem.get("MemTotal", 0),
-        "mem_available": mem.get("MemAvailable", mem.get("MemFree", 0)),
+        "mem_available": available,
         "boot": datetime.fromtimestamp(boot).strftime("%Y-%m-%d %H:%M:%S") if boot else "",
         "uptime_seconds": uptime,
         "processes": processes,
@@ -242,54 +257,117 @@ def _linux_collection() -> dict[str, Any]:
 
 
 _PS_LINE = re.compile(r"^\s*(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.+?)\s*$")
+_CPU_TIME = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
+
+
+def _parse_ps_start(text: str) -> tuple[str, float]:
+    """Parse a BSD ``ps lstart`` value, with or without a timezone."""
+    value = text.strip()
+    candidates = [value]
+    parts = value.split()
+    if len(parts) == 6:  # "Mon Dec  1 10:00:00 TZ 2025" — drop the zone token.
+        candidates.append(" ".join(parts[:4] + parts[5:]))
+    for candidate in candidates:
+        try:
+            started_dt = datetime.strptime(candidate, "%a %b %d %H:%M:%S %Y")
+            return started_dt.strftime("%Y-%m-%d %H:%M:%S"), started_dt.timestamp()
+        except ValueError:
+            continue
+    return UNKNOWN_STARTED, 0.0
+
+
+def _macos_sysctl(name: str) -> str:
+    try:
+        return _run(["sysctl", "-n", name]).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _macos_int(name: str) -> int:
+    try:
+        return int(_macos_sysctl(name).split()[0])
+    except (IndexError, ValueError):
+        return 0
+
+
+def _macos_cpu_sample() -> tuple[int, int] | None:
+    """Total and idle ticks from ``kern.cp_time`` for a delta-based CPU reading."""
+    match = _CPU_TIME.match(_macos_sysctl("kern.cp_time"))
+    if not match:
+        return None
+    values = [int(part) for part in match.groups()]
+    return sum(values), values[3]
+
+
+def _macos_memory() -> tuple[int, int]:
+    total = _macos_int("hw.memsize")
+    available = 0
+    try:
+        vm = _run(["vm_stat"])
+        page = re.search(r"page size of\s+(\d+)\s+bytes", vm)
+        if page:
+            size = int(page.group(1))
+
+            def pages(label: str) -> int:
+                found = re.search(rf"^{re.escape(label)}:\s+(\d+)", vm, re.MULTILINE)
+                return int(found.group(1)) if found else 0
+
+            available = (pages("Pages free") + pages("Pages inactive")) * size
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return total, available
 
 
 def _macos_collection() -> dict[str, Any]:
     cpu_count = os.cpu_count() or 1
     wall = time.time()
     processes: list[dict[str, Any]] = []
-    try:
-        lines = _run(["ps", "-axo", "pid=,comm=,%cpu=,rss=,lstart="], timeout=10).splitlines()
-    except (OSError, subprocess.SubprocessError):
-        lines = []
+    lines: list[str] = []
+    # -axo is the classic form; -Ao is accepted by newer BSD ps builds.
+    for flags in ("-axo", "-Ao"):
+        try:
+            lines = _run(
+                ["ps", flags, "pid=,comm=,%cpu=,rss=,lstart="], timeout=10
+            ).splitlines()
+        except (OSError, subprocess.SubprocessError):
+            lines = []
+        if lines:
+            break
     for line in lines:
         match = _PS_LINE.match(line)
         if not match:
             continue
-        pid = int(match.group(1))
-        try:
-            started_dt = datetime.strptime(match.group(5).strip(), "%a %b %d %H:%M:%S %Y")
-            started = started_dt.strftime("%Y-%m-%d %H:%M:%S")
-            start_epoch = started_dt.timestamp()
-        except ValueError:
-            started, start_epoch = UNKNOWN_STARTED, 0.0
+        started, start_epoch = _parse_ps_start(match.group(5))
+        # macOS `comm` is an absolute path; show just the executable name.
+        name = Path(match.group(2)).name or match.group(2)
         processes.append(
             _process_row(
-                pid, match.group(2), float(match.group(3)),
+                int(match.group(1)), name, float(match.group(3)),
                 int(match.group(4)) * 1024, started, start_epoch,
             )
         )
-    _set_prev({"wall": wall, "cpu": {}, "system": None})
-    mem_total = 0
-    mem_available = 0
-    try:
-        mem_total = int(_run(["sysctl", "-n", "hw.memsize"]).strip())
-        vm = _run(["vm_stat"])
-        page = re.search(r"page size of (\d+) bytes", vm)
-        free = re.search(r"Pages free:\s+(\d+)", vm)
-        inactive = re.search(r"Pages inactive:\s+(\d+)", vm)
-        if page and free:
-            size = int(page.group(1))
-            mem_available = (int(free.group(1)) + int(inactive.group(1) if inactive else 0)) * size
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+    cpu_sample = _macos_cpu_sample()
+    prior = _prev or {}
+    cpu_percent: float | None = None
+    if cpu_sample:
+        cpu_percent = 0.0
+        if prior.get("system"):
+            total_delta = cpu_sample[0] - prior["system"][0]
+            idle_delta = cpu_sample[1] - prior["system"][1]
+            if total_delta > 0:
+                cpu_percent = round(100 * (1 - idle_delta / total_delta), 1)
+    boot_raw = _macos_sysctl("kern.boottime")
+    boot_match = re.search(r"sec\s*=\s*(\d+)", boot_raw)
+    boot = int(boot_match.group(1)) if boot_match else 0
+    mem_total, mem_available = _macos_memory()
+    _set_prev({"wall": wall, "cpu": {}, "system": cpu_sample})
     return {
         "cpu_count": cpu_count,
-        "cpu_percent": None,
+        "cpu_percent": cpu_percent,
         "mem_total": mem_total,
         "mem_available": mem_available,
-        "boot": "",
-        "uptime_seconds": None,
+        "boot": datetime.fromtimestamp(boot).strftime("%Y-%m-%d %H:%M:%S") if boot else "",
+        "uptime_seconds": max(0.0, wall - boot) if boot else None,
         "processes": processes,
     }
 
@@ -297,6 +375,27 @@ def _macos_collection() -> dict[str, Any]:
 def _set_prev(sample: dict[str, Any]) -> None:
     global _prev
     _prev = sample
+
+
+def _host_label() -> str:
+    """Friendly OS / distro label for the Resources page."""
+    if host.IS_LINUX:
+        try:
+            values: dict[str, str] = {}
+            for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+                key, sep, value = line.partition("=")
+                if sep:
+                    values[key] = value.strip().strip('"')
+            pretty = values.get("PRETTY_NAME") or values.get("NAME")
+            if pretty:
+                return f"Linux · {pretty}"
+        except OSError:
+            pass
+        return "Linux"
+    if host.IS_MACOS:
+        version = _macos_sysctl("kern.osproductversion")
+        return f"macOS {version}" if version else "macOS"
+    return host.display_name()
 
 
 def _process_row(
@@ -334,6 +433,7 @@ def snapshot(force: bool = False) -> dict[str, Any]:
                 "disk_used": usage.used,
                 "disk_free": usage.free,
                 "host_os": host.display_name(),
+                "host_label": _host_label(),
                 "sampled_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "process_count": len(data["processes"]),
             }
@@ -445,7 +545,7 @@ def render_resources(query: dict[str, list[str]]) -> dict[str, str]:
         if data.get("disk_total") else 0.0
     )
     system_rows = [
-        ("Host", html.escape(str(data.get("host_os") or "—"))),
+        ("Host", html.escape(str(data.get("host_label") or data.get("host_os") or "—"))),
         ("CPU threads", str(data.get("cpu_count") or "—")),
         ("CPU usage", _pct_label(data.get("cpu_percent"))),
         ("Memory", f"{_human_size(used)} used of {_human_size(total)} ({mem_pct:.0f}%)"),
@@ -639,7 +739,7 @@ def navbar_usage(query: dict[str, list[str]] | None = None) -> dict[str, str]:
     usage = app_usage_data()
     return {
         "{{USAGE}}": (
-            f"CPU {usage['cpu_percent']:.1f}% · RAM "
+            f"CPU {_pct_label(usage['cpu_percent'])} · RAM "
             f"{_human_size(int(usage['memory_bytes']))}"
         ),
         "{{TITLE}}": f"Control panel PID {usage['pid']} — CPU and RAM usage",

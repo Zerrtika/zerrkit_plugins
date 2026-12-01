@@ -506,7 +506,45 @@ def save_settings(payload: dict[str, list[str]] | None) -> dict[str, Any]:
 
 
 def _binary() -> str | None:
-    return shutil.which("docker") or shutil.which("docker.exe")
+    found = shutil.which("docker") or shutil.which("docker.exe")
+    if found:
+        return found
+    # macOS wrappers are sometimes absent from a GUI launch's PATH.
+    if _HOST_OS == "macos":
+        for candidate in (
+            Path("/usr/local/bin/docker"),
+            Path("/opt/homebrew/bin/docker"),
+            Path.home() / ".docker/bin/docker",
+        ):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+_COMPOSE_CACHE: dict[str, Any] = {"at": 0.0, "argv": []}
+
+
+def _compose_command() -> list[str]:
+    """Compose invocation available on this host, plugin v2 first.
+
+    Docker Desktop (macOS/Windows) and current Debian/Ubuntu/Fedora packages
+    ship ``docker compose``. Alpine's ``docker-compose`` package often provides
+    only the standalone binary, so fall back to it when the plugin is absent.
+    The probe is cached because live widgets poll every few seconds.
+    """
+    now = time.monotonic()
+    cached = _COMPOSE_CACHE.get("argv") or []
+    if cached and now - _COMPOSE_CACHE["at"] < 30:
+        return list(cached)
+    docker = _binary()
+    standalone = shutil.which("docker-compose")
+    if docker:
+        ok, _ = _run([docker, "compose", "version"], 10)
+        argv = [docker, "compose"] if ok else ([standalone] if standalone else [docker, "compose"])
+    else:
+        argv = [standalone] if standalone else []
+    _COMPOSE_CACHE.update({"at": now, "argv": argv})
+    return list(argv)
 
 
 _DAEMON_CACHE: dict[str, Any] = {"at": 0.0, "value": None}
@@ -575,7 +613,11 @@ def _start_docker() -> tuple[bool, str]:
         except OSError as exc:
             return False, f"Could not start Docker Desktop: {exc}"
     elif _HOST_OS == "linux":
+        # Alpine uses OpenRC (rc-service); Debian/Ubuntu/Fedora use systemd or
+        # SysV service. Only commands present on PATH are attempted.
         attempts = [
+            ["sudo", "-n", "rc-service", "docker", "start"],
+            ["rc-service", "docker", "start"],
             ["sudo", "-n", "systemctl", "start", "docker"],
             ["sudo", "-n", "service", "docker", "start"],
             ["systemctl", "start", "docker"],
@@ -594,9 +636,21 @@ def _start_docker() -> tuple[bool, str]:
     elif _HOST_OS == "macos":
         if shutil.which("open") is None:
             return False, "Cannot start Docker Desktop automatically on this host."
-        ok, output = _run(["open", "-a", "Docker"], 30)
-        if not ok:
-            return False, output or "Could not open Docker Desktop."
+        output = ""
+        opened = False
+        if shutil.which("open"):
+            for app in ("Docker", "OrbStack"):
+                ok, output = _run(["open", "-a", app], 30)
+                if ok:
+                    opened = True
+                    break
+        if not opened and shutil.which("colima"):
+            ok, output = _run(["colima", "start"], 90)
+            opened = ok
+        if not opened:
+            return False, output or (
+                "Could not start Docker Desktop, OrbStack or Colima on this host."
+            )
     else:
         return False, "Automatic Docker startup is not supported on this host."
 
@@ -732,10 +786,11 @@ def _projects(binary: str | None, root: str) -> list[dict[str, Any]]:
         if MANAGED_MARKER in text:
             continue
         services: list[str] = []
-        if binary:
+        compose_cmd = _compose_command()
+        if compose_cmd:
             fmt = "{{.Service}}|{{.Status}}"
             ok, output = _run(
-                [binary, "compose", "-f", str(compose), "ps", "--format", fmt], 15
+                [*compose_cmd, "-f", str(compose), "ps", "--format", fmt], 15
             )
             if ok:
                 services = [line for line in output.splitlines() if line]
@@ -1286,12 +1341,15 @@ def api_compose(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
             compose = _compose_file(directory)
             if compose is None:
                 return _fail("No Compose file found in that project.")
+            compose_cmd = _compose_command()
+            if not compose_cmd:
+                return _fail("Docker CLI or docker-compose was not found on PATH.")
             argv = {
-                "up": [binary, "compose", "-f", str(compose), "up", "-d", "--remove-orphans"],
-                "down": [binary, "compose", "-f", str(compose), "down"],
-                "restart": [binary, "compose", "-f", str(compose), "restart"],
-                "stop": [binary, "compose", "-f", str(compose), "stop"],
-                "logs": [binary, "compose", "-f", str(compose), "logs", "--tail", "200"],
+                "up": [*compose_cmd, "-f", str(compose), "up", "-d", "--remove-orphans"],
+                "down": [*compose_cmd, "-f", str(compose), "down"],
+                "restart": [*compose_cmd, "-f", str(compose), "restart"],
+                "stop": [*compose_cmd, "-f", str(compose), "stop"],
+                "logs": [*compose_cmd, "-f", str(compose), "logs", "--tail", "200"],
             }[action]
             ok, output = _run(argv, int(config["timeout"]) if action != "logs" else 30)
             if not ok:

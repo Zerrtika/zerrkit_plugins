@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -487,7 +488,44 @@ def compose_file(proxy: str) -> Path:
 # --- Docker helpers -------------------------------------------------------------
 
 def binary() -> str | None:
-    return shutil.which("docker") or shutil.which("docker.exe")
+    found = shutil.which("docker") or shutil.which("docker.exe")
+    if found:
+        return found
+    # macOS wrappers are sometimes absent from a GUI launch's PATH.
+    if os.name != "nt":
+        for candidate in (
+            Path("/usr/local/bin/docker"),
+            Path("/opt/homebrew/bin/docker"),
+            Path.home() / ".docker/bin/docker",
+        ):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+_COMPOSE_CACHE: dict[str, Any] = {"at": 0.0, "argv": []}
+
+
+def compose_command() -> list[str]:
+    """Compose invocation available on this host, plugin v2 first.
+
+    Docker Desktop on macOS and current Debian/Ubuntu/Fedora packages ship
+    ``docker compose``. Alpine's ``docker-compose`` package often provides only
+    the standalone binary. Cached because live widgets poll every few seconds.
+    """
+    now = time.monotonic()
+    cached = _COMPOSE_CACHE.get("argv") or []
+    if cached and now - _COMPOSE_CACHE["at"] < 30:
+        return list(cached)
+    docker = binary()
+    standalone = shutil.which("docker-compose")
+    if docker:
+        ok, _ = run([docker, "compose", "version"], 10)
+        argv = [docker, "compose"] if ok else ([standalone] if standalone else [docker, "compose"])
+    else:
+        argv = [standalone] if standalone else []
+    _COMPOSE_CACHE.update({"at": now, "argv": argv})
+    return list(argv)
 
 
 def _hidden_kwargs() -> dict[str, Any]:
@@ -524,12 +562,12 @@ def networks() -> list[str]:
 
 
 def compose_status(proxy: str) -> list[str]:
-    docker = binary()
+    argv = compose_command()
     file = compose_file(proxy)
-    if not docker or not file.is_file():
+    if not argv or not file.is_file():
         return []
     ok, output = run(
-        [docker, "compose", "-f", str(file), "ps", "--format", "{{.Name}}|{{.Service}}|{{.Status}}"],
+        [*argv, "-f", str(file), "ps", "--format", "{{.Name}}|{{.Service}}|{{.Status}}"],
         15,
     )
     return [line for line in output.splitlines() if line] if ok else []
@@ -537,13 +575,13 @@ def compose_status(proxy: str) -> list[str]:
 
 def compose_container_ids(proxy: str) -> set[str]:
     """Container IDs currently owned by this proxy's Compose project."""
-    docker = binary()
+    argv = compose_command()
     file = compose_file(proxy)
-    if not docker or not file.is_file():
+    if not argv or not file.is_file():
         return set()
     # -a matters: a stopped container still belongs to the current project and
     # must not be mistaken for a leftover from an older install.
-    ok, output = run([docker, "compose", "-f", str(file), "ps", "-aq"], 15)
+    ok, output = run([*argv, "-f", str(file), "ps", "-aq"], 15)
     return {word for word in output.split() if word} if ok else set()
 
 

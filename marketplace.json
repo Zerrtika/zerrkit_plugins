@@ -11,8 +11,8 @@
     {
       "key": "system_monitor",
       "name": "System Monitor",
-      "description": "Resource/process pages and the live navbar usage badge; helper shells run hidden so the GUI never flashes a console.",
-      "version": "0.0.2",
+      "description": "Resource/process pages and the live navbar usage badge on Windows, macOS and Linux (Debian, Ubuntu, Fedora, Alpine); helper shells run hidden so the GUI never flashes a console.",
+      "version": "0.0.3",
       "zip": "archives/system_monitor.zip",
       "platforms": ["windows", "linux", "macos"]
     },
@@ -28,7 +28,7 @@
       "key": "docker_toolkit",
       "name": "Docker Toolkit",
       "description": "Card-based manager for host containers, Compose projects (linted YAML/.env editor), volumes (driver selector, advanced host path/options/labels) and networks; checks the daemon and offers to start it. Caddy/HAProxy containers stay read-only with a link to Reverse Proxy Toolkit.",
-      "version": "0.0.16",
+      "version": "0.0.17",
       "zip": "archives/DockerToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     },
@@ -36,7 +36,7 @@
       "key": "reverse_proxy_toolkit",
       "name": "Reverse Proxy Toolkit",
       "description": "Deploy Caddy and HAProxy with Docker Compose: port selector, env editor, linted Caddyfile/haproxy.cfg editors with autocomplete and syntax highlighting, extra files and Caddy plugins. Detects/manages leftover containers and legacy config from plugin updates (per-proxy). Requires Docker Toolkit.",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "zip": "archives/ReverseProxyToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     },
