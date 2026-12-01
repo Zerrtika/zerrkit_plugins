@@ -487,19 +487,31 @@ def compose_file(proxy: str) -> Path:
 
 # --- Docker helpers -------------------------------------------------------------
 
+_STANDARD_BIN_DIRS = (
+    "/usr/local/bin", "/usr/bin", "/bin",
+    "/usr/local/sbin", "/usr/sbin", "/sbin", "/opt/bin",
+)
+
+
 def binary() -> str | None:
     found = shutil.which("docker") or shutil.which("docker.exe")
     if found:
         return found
-    # macOS wrappers are sometimes absent from a GUI launch's PATH.
+    # Alpine/manual installs and GUI launches can have a minimal PATH: look in
+    # the usual binary directories even when `docker` is not on PATH.
     if os.name != "nt":
-        for candidate in (
-            Path("/usr/local/bin/docker"),
+        candidates = [Path(directory) / "docker" for directory in _STANDARD_BIN_DIRS]
+        candidates += [
             Path("/opt/homebrew/bin/docker"),
+            Path.home() / ".local/bin/docker",
             Path.home() / ".docker/bin/docker",
-        ):
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return str(candidate)
+        ]
+        for candidate in candidates:
+            try:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
+            except OSError:
+                continue
     return None
 
 

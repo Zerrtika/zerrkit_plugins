@@ -2,7 +2,7 @@
   "key": "docker_toolkit",
   "name": "Docker Toolkit",
   "description": "Manage host Docker containers, Compose projects (with a file editor), volumes, networks and paths from one sidebar dropdown.",
-  "version": "0.0.17",
+  "version": "0.0.18",
   "author": "Zerrtika",
   "platforms": {
     "windows": { "launcher": "", "requirements": ["docker"] },

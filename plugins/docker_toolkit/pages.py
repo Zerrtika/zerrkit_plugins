@@ -505,19 +505,31 @@ def save_settings(payload: dict[str, list[str]] | None) -> dict[str, Any]:
     return _ok("Docker paths saved.", settings=merged)
 
 
+_STANDARD_BIN_DIRS = (
+    "/usr/local/bin", "/usr/bin", "/bin",
+    "/usr/local/sbin", "/usr/sbin", "/sbin", "/opt/bin",
+)
+
+
 def _binary() -> str | None:
     found = shutil.which("docker") or shutil.which("docker.exe")
     if found:
         return found
-    # macOS wrappers are sometimes absent from a GUI launch's PATH.
-    if _HOST_OS == "macos":
-        for candidate in (
-            Path("/usr/local/bin/docker"),
+    # Alpine/manual installs and GUI launches can have a minimal PATH: look in
+    # the usual binary directories even when `docker` is not on PATH.
+    if os.name != "nt":
+        candidates = [Path(directory) / "docker" for directory in _STANDARD_BIN_DIRS]
+        candidates += [
             Path("/opt/homebrew/bin/docker"),
+            Path.home() / ".local/bin/docker",
             Path.home() / ".docker/bin/docker",
-        ):
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return str(candidate)
+        ]
+        for candidate in candidates:
+            try:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
+            except OSError:
+                continue
     return None
 
 
