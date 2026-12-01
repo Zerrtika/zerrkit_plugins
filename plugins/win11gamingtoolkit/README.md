@@ -32,10 +32,11 @@ JSON endpoints used by the pages keep their original paths:
 ## State and sources
 
 Each original tool set remains an isolated module (`pages_tweaks.py`,
-`pages_dns.py`, `pages_performance.py`) loaded by `pages.py`. Runtime state stays
-beside those modules: `dns_settings.json` holds custom resolvers and
-`monitor.json` holds the shared on/off toggle and interval. Neither is shipped
-in the archive. The performance meter reads PowerShell/CIM, nvidia-smi and the
+`pages_dns.py`, `pages_performance.py`) loaded by `pages.py`. Runtime state lives
+in `zerrkit_plugins/runtime/plugin_data/win11gamingtoolkit/` (`ZBCP_DATA_DIR`
+override): `dns_settings.json` holds custom resolvers and `monitor.json` holds
+the shared on/off toggle and interval. Older in-folder files are migrated on
+first load; neither is shipped in the archive. The performance meter reads PowerShell/CIM, nvidia-smi and the
 optional PresentMon console app (`Intel.PresentMon.Console`); missing counters
 show no value rather than a guess. Tweak, service and DNS commands are fixed
 argv lists built in the plugin code — HTTP input only selects a named action.

@@ -20,7 +20,7 @@
       "key": "win11gamingtoolkit",
       "name": "Win11GamingToolkit",
       "description": "Windows 11 gaming tweaks, DNS checker and performance meter in one sidebar dropdown.",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "zip": "archives/Win11GamingToolkit.zip",
       "platforms": ["windows"]
     },
@@ -44,7 +44,7 @@
       "key": "ddns_toolkit",
       "name": "DDNS Toolkit",
       "description": "Toolkit to manage DDNS endpoints with Spaceship, Cloudflare, DuckDNS or No-IP: sync interval selector, environment variables, a scheduler job with run results/logs and a homepage status widget.",
-      "version": "0.0.1",
+      "version": "0.0.6",
       "zip": "archives/DDNSToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     }

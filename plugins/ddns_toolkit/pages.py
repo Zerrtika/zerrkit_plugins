@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -114,43 +115,49 @@ def _script() -> str:
 """
 
 
-def _provider_options(selected: str) -> str:
-    return "\n".join(
-        f'          <option value="{_e(key)}"{" selected" if key == selected else ""}>{_e(info["label"])}</option>'
-        for key, info in ddns_core.PROVIDERS.items()
-    )
+def _default_provider(settings: dict[str, Any]) -> str:
+    for name in ddns_core.PROVIDERS:
+        if ddns_core.provider_configured(name, settings):
+            return name
+    return next(iter(ddns_core.PROVIDERS))
 
 
-def _credential_fields(provider: str, credentials: dict[str, str]) -> str:
-    fields = ddns_core.PROVIDERS.get(provider, {}).get("credentials", ())
-    if not fields:
-        return ""
-    rows: list[str] = []
-    for field in fields:
-        value = ddns_core.mask_secret(credentials.get(field, ""))
-        label = field.replace("_", " ").title()
-        rows.append(
-            f'          <label class="form-control">\n'
-            f'            <span class="label-text">{_e(label)}</span>\n'
-            f'            <input class="input input-sm w-full" type="text" autocomplete="off" '
-            f'name="cred_{_e(field)}" value="{_e(value)}" placeholder="value or ${{ENV_NAME}}">\n'
-            f'          </label>'
+def _provider_options(settings: dict[str, Any], selected: str) -> str:
+    chosen = selected or _default_provider(settings)
+    options: list[str] = []
+    for key, info in ddns_core.PROVIDERS.items():
+        state = "configured" if ddns_core.provider_configured(key, settings) else "not configured"
+        options.append(
+            f'          <option value="{_e(key)}"{" selected" if key == chosen else ""}>'
+            f'{_e(info["label"])} ({state})</option>'
         )
-    return (
-        '<div class="grid gap-3 sm:grid-cols-2">\n'
-        + "\n".join(rows)
-        + "\n        </div>"
-    )
+    return "\n".join(options)
+
+
+def _provider_vars(provider: str) -> list[tuple[str, str, str]]:
+    """Return (form field, env name, label) for a provider's credentials."""
+    fields = [
+        (field, aliases[0], field.replace("_", " ").title())
+        for field, aliases in ddns_core.PROVIDER_ENV_ALIASES[provider].items()
+    ]
+    if provider == "cloudflare":
+        fields.append(("zone_id", ddns_core.ZONE_ENV_KEY, "Zone Id"))
+    return fields
 
 
 def _endpoint_form(settings: dict[str, Any], edit_id: str) -> str:
     existing = ddns_core.find_endpoint(settings, edit_id) if edit_id else None
     endpoint = existing or {
-        "name": "", "provider": "spaceship", "domain": "", "record": "@",
-        "type": "A", "ttl": 3600, "ip": "", "zone_id": "", "credentials": {},
+        "id": "", "domain": "", "provider": _default_provider(settings),
+        "address": "", "ttl": 3600,
     }
-    provider = str(endpoint["provider"])
-    hint = ddns_core.PROVIDERS.get(provider, {}).get("hint", "")
+    selected_provider = str(endpoint.get("provider") or _default_provider(settings))
+    provider_warning = ""
+    if selected_provider and not ddns_core.provider_configured(selected_provider, settings):
+        provider_warning = (
+            '<p class="text-xs text-warning">The selected resolver is not configured. '
+            'Add its variables on the <a class="link" href="/ddns/settings">Settings</a> page.</p>'
+        )
     return f"""      <details class="collapse collapse-arrow bg-base-100"{" open" if existing else ""}>
         <summary class="collapse-title font-medium">{'Edit endpoint' if existing else 'Add endpoint'}</summary>
         <div class="collapse-content">
@@ -158,53 +165,32 @@ def _endpoint_form(settings: dict[str, Any], edit_id: str) -> str:
             <input type="hidden" name="id" value="{_e(endpoint.get('id') or '')}">
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="form-control">
-                <span class="label-text">Name</span>
-                <input class="input input-sm w-full" type="text" name="name" maxlength="60" required value="{_e(endpoint['name'])}" placeholder="Home A record">
-              </label>
-              <label class="form-control">
-                <span class="label-text">DNS provider</span>
-                <select class="select select-sm w-full" name="provider">
-{_provider_options(provider)}
-                </select>
-              </label>
-            </div>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <label class="form-control">
                 <span class="label-text">Domain</span>
-                <input class="input input-sm w-full" type="text" name="domain" maxlength="253" required value="{_e(endpoint['domain'])}" placeholder="example.com">
+                <input class="input input-sm w-full" type="text" name="domain" maxlength="253" required value="{_e(endpoint.get('domain') or '')}" placeholder="home.example.com">
               </label>
               <label class="form-control">
-                <span class="label-text">Record</span>
-                <input class="input input-sm w-full" type="text" name="record" maxlength="80" required value="{_e(endpoint['record'])}" placeholder="@ or home">
-              </label>
-              <label class="form-control">
-                <span class="label-text">Type</span>
-                <select class="select select-sm w-full" name="type">
-                  <option value="A"{" selected" if endpoint['type'] == 'A' else ""}>A (IPv4)</option>
-                  <option value="AAAA"{" selected" if endpoint['type'] == 'AAAA' else ""}>AAAA (IPv6)</option>
-                </select>
+                <span class="label-text">Address</span>
+                <input class="input input-sm w-full" type="text" name="address" maxlength="200" value="{_e(endpoint.get('address') or '')}" placeholder="blank = auto, or ${{VAR}}">
               </label>
             </div>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <label class="form-control">
-                <span class="label-text">TTL (seconds or ${{ENV_NAME}})</span>
-                <input class="input input-sm w-full" type="text" name="ttl" maxlength="200" value="{_e(endpoint['ttl'])}" placeholder="3600 or ${{DDNS_TTL}}">
-              </label>
-              <label class="form-control">
-                <span class="label-text">Fixed IP (optional)</span>
-                <input class="input input-sm w-full" type="text" name="ip" maxlength="200" value="{_e(endpoint.get('ip') or '')}" placeholder="auto or ${{ENV_NAME}}">
-              </label>
-              <label class="form-control">
-                <span class="label-text">Cloudflare zone ID</span>
-                <input class="input input-sm w-full" type="text" name="zone_id" maxlength="64" value="{_e(endpoint.get('zone_id') or '')}" placeholder="only for Cloudflare">
-              </label>
-            </div>
-{_credential_fields(provider, endpoint.get('credentials') or {})}
-            <label class="flex items-center gap-2 text-sm">
-              <input class="checkbox checkbox-sm" type="checkbox" name="enabled" value="1"{" checked" if endpoint.get('enabled', True) else ""}>
-              Enabled
+            <label class="form-control w-full">
+              <span class="label-text">TTL (seconds or ${{ENV_NAME}})</span>
+              <input class="input input-sm w-full" type="text" name="ttl" maxlength="200" value="{_e(endpoint.get('ttl') or 3600)}" placeholder="3600 or ${{DDNS_TTL}}">
             </label>
-            <p class="text-xs text-base-content/60">{_e(hint)} Credentials showing **** are saved; leave them blank or masked to keep them. TTL is sent to Spaceship and Cloudflare (DuckDNS and No-IP do not expose a TTL).</p>
+            <label class="form-control w-full">
+              <span class="label-text">DNS resolver</span>
+              <select class="select select-sm w-full" name="provider">
+{_provider_options(settings, selected_provider)}
+              </select>
+            </label>
+{provider_warning}
+            <p class="text-xs text-base-content/60">
+              The full hostname goes in Domain (e.g. <code>home.example.com</code> or
+              <code>example.com</code> for the apex). Leave Address blank to detect this
+              host's public IP, or enter an IPv4/IPv6 address or a <code>${{NAME}}</code>
+              variable. Set the resolver here; its credentials are configured on the
+              <a class="link" href="/ddns/settings">Settings</a> page.
+            </p>
             <div class="card-actions">
               <button type="button" class="btn btn-sm btn-primary" onclick="zbcDdnsForm(document.getElementById('ddns-endpoint-form'), 'save_endpoint')">Save endpoint</button>
               <a class="btn btn-sm btn-ghost" href="/ddns">Cancel</a>
@@ -218,11 +204,14 @@ def _endpoint_cards(settings: dict[str, Any]) -> str:
     cards: list[str] = []
     for endpoint in settings.get("endpoints", []):
         identifier = _e(endpoint.get("id") or "")
-        name = _e(endpoint.get("name") or "endpoint")
-        provider = ddns_core.PROVIDERS.get(
-            str(endpoint.get("provider")), {"label": endpoint.get("provider")}
-        )["label"]
-        record = _e(ddns_core.full_name(endpoint))
+        chosen = str(endpoint.get("provider") or "")
+        provider_label = ddns_core.PROVIDERS.get(chosen, {}).get(
+            "label", chosen or "Provider not set"
+        )
+        if not ddns_core.provider_configured(chosen, settings):
+            provider_label += " (not configured)"
+        domain = _e(endpoint.get("domain") or "endpoint")
+        address = _e(endpoint.get("address") or "auto")
         try:
             ttl_display = f"{ddns_core.resolve_ttl(endpoint, settings)}s"
         except ValueError:
@@ -239,16 +228,17 @@ def _endpoint_cards(settings: dict[str, Any]) -> str:
           <div class="card-body gap-2">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
-                <h3 class="card-title text-base break-words">{name}</h3>
-                <p class="text-xs text-base-content/60"><code class="break-all">{record}</code> &middot; {_e(endpoint.get('type'))} &middot; TTL {ttl_display}</p>
+                <h3 class="card-title text-base break-words">{domain}</h3>
+                <p class="text-xs text-base-content/60">TTL {ttl_display}</p>
               </div>
               <div class="flex flex-col items-end gap-1">
                 {enabled_badge}
-                <span class="badge badge-sm badge-soft badge-info">{_e(provider)}</span>
+                <span class="badge badge-sm badge-soft badge-info">{_e(provider_label)}</span>
                 <span class="badge badge-sm badge-soft {result_class}">{_e(result)}</span>
               </div>
             </div>
             <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              <dt class="text-base-content/60">Address</dt><dd><code>{address}</code></dd>
               <dt class="text-base-content/60">Last sync</dt><dd>{last_sync}</dd>
               <dt class="text-base-content/60">Last IP</dt><dd><code>{_e(endpoint.get('last_ip') or '—')}</code></dd>
             </dl>
@@ -256,7 +246,7 @@ def _endpoint_cards(settings: dict[str, Any]) -> str:
               <a class="btn btn-sm btn-ghost" href="/ddns?edit={identifier}">Edit</a>
               <button type="button" class="btn btn-sm" onclick="zbcDdnsPost({{action: 'test_endpoint', id: '{identifier}'}}, true)">Sync now</button>
               <button type="button" class="btn btn-sm btn-ghost" onclick="zbcDdnsPost({{action: 'toggle_endpoint', id: '{identifier}'}}, true)">{'Disable' if endpoint.get('enabled', True) else 'Enable'}</button>
-              <button type="button" class="btn btn-sm btn-error" data-confirm="Delete {name}?" onclick="zbcDdnsPost({{action: 'delete_endpoint', id: '{identifier}'}}, true)">Delete</button>
+              <button type="button" class="btn btn-sm btn-error" data-confirm="Delete {domain}?" onclick="zbcDdnsPost({{action: 'delete_endpoint', id: '{identifier}'}}, true)">Delete</button>
             </div>
           </div>
         </article>""")
@@ -284,12 +274,53 @@ def render_endpoints(query: dict[str, list[str]]) -> dict[str, str]:
     content += _endpoint_form(settings, _field(query, "edit"))
     content += """
     <p class="mt-4 text-sm text-base-content/60">
-      Records are updated through each provider's HTTPS API by the scheduler job on the
-      <a class="link" href="/scheduler">Scheduler</a> page. Environment references such as
-      <code>${SPACESHIP_API_KEY}</code> read the variables configured on the
-      <a class="link" href="/ddns/settings">Settings</a> page.
+      Each endpoint only needs a full Domain, an Address and a TTL. The provider
+      and its credentials come from <code>DDNS_PROVIDER</code> and the matching
+      variables on the <a class="link" href="/ddns/settings">Settings</a> page;
+      leave Address blank to detect this host's public IP. Updates run through
+      the <a class="link" href="/scheduler">Scheduler</a> page.
     </p>""" + _script()
     return {"{{ENDPOINTS}}": content}
+
+
+def _provider_credentials_section(settings: dict[str, Any]) -> str:
+    cards: list[str] = []
+    for provider, info in ddns_core.PROVIDERS.items():
+        configured = ddns_core.provider_configured(provider, settings)
+        badge = (
+            '<span class="badge badge-sm badge-soft badge-success">Configured</span>'
+            if configured else
+            '<span class="badge badge-sm badge-soft badge-ghost">Not configured</span>'
+        )
+        rows: list[str] = []
+        for field, env_name, label in _provider_vars(provider):
+            saved = bool((settings.get("env") or {}).get(env_name))
+            placeholder = "saved (leave blank to keep)" if saved else _e(env_name)
+            rows.append(
+                f'          <label class="form-control">\n'
+                f'            <span class="label-text">{_e(label)}</span>\n'
+                f'            <input class="input input-sm w-full" type="password" '
+                f'name="provider_var_{provider}_{field}" autocomplete="off" '
+                f'placeholder="{placeholder}">\n'
+                f'          </label>'
+            )
+        cards.append(f"""      <section class="card card-border bg-base-100">
+        <div class="card-body gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="card-title text-base">{_e(info['label'])}</h3>
+            {badge}
+          </div>
+          <div class="grid gap-2 sm:grid-cols-2">
+{chr(10).join(rows)}
+          </div>
+          <button type="button" class="btn btn-sm w-fit"
+                  onclick="zbcDdnsPost({{action: 'test_provider', provider: '{provider}'}}, false)">Test</button>
+        </div>
+      </section>""")
+    return (
+        '<div class="mt-4 grid gap-4 sm:grid-cols-2">'
+        + "\n".join(cards) + "</div>"
+    )
 
 
 def render_settings(query: dict[str, list[str]]) -> dict[str, str]:
@@ -323,11 +354,16 @@ def render_settings(query: dict[str, list[str]]) -> dict[str, str]:
             )
         else:
             job_note = "No scheduler job yet; saving these settings creates one."
+    buttons = (
+        '<button type="button" class="btn btn-sm" '
+        "onclick=\"zbcDdnsPost({action: 'sync'}, true)\">Sync now</button>"
+        '<button type="button" class="btn btn-sm btn-primary" '
+        "onclick=\"zbcDdnsPost(zbcDdnsSettingsFields(), true)\">Save settings</button>"
+    )
     content = _intro(
         "DDNS settings",
-        "Choose the sync interval, public-IP source and environment variables used by endpoints.",
-        '<button type="button" class="btn btn-sm" '
-        "onclick=\"zbcDdnsPost({action: 'sync'}, true)\">Sync now</button>",
+        "Choose the sync interval, provider credentials and environment variables used by endpoints.",
+        buttons,
     )
     content += f"""    <div class="grid gap-4 lg:grid-cols-2">
       <section class="card card-border bg-base-100">
@@ -347,47 +383,76 @@ def render_settings(query: dict[str, list[str]]) -> dict[str, str]:
             </select>
           </label>
           <p class="text-xs text-base-content/60">{job_note}</p>
-          <div class="card-actions">
-            <button type="button" class="btn btn-sm btn-primary" onclick="zbcDdnsForm(document.getElementById('ddns-settings-form'), 'save_settings')">Save settings</button>
-          </div>
+          <p class="text-xs text-base-content/60">
+            Save settings stores the sync schedule and every variable edit together.
+          </p>
         </form>
       </section>
       <section class="card card-border bg-base-100">
         <div class="card-body gap-3">
           <h3 class="card-title text-base">Environment variables</h3>
           <p class="text-sm text-base-content/60">Stored unencrypted in the plugin data folder; values stay hidden once saved.</p>
+          <p class="text-xs text-base-content/60">
+            Choose the resolver on each endpoint and set its variables here:
+            <code>SPACESHIP_API_KEY</code> + <code>SPACESHIP_API_SECRET</code>,
+            <code>CLOUDFLARE_TOKEN</code> + <code>CLOUDFLARE_ZONE_ID</code>,
+            <code>DUCKDNS_TOKEN</code>, or <code>NOIP_USERNAME</code> + <code>NOIP_PASSWORD</code>.
+            Older <code>LIBDNS_*</code> names are still accepted.
+          </p>
           <div class="space-y-2">
 {env_list}
           </div>
-          <form id="ddns-env-form" class="grid gap-2">
-            <label class="form-control">
-              <span class="label-text">Name</span>
-              <input class="input input-sm w-full" type="text" name="new_name" maxlength="63" placeholder="SPACESHIP_API_KEY">
-            </label>
-            <label class="form-control">
-              <span class="label-text">Value</span>
-              <input class="input input-sm w-full" type="password" name="new_value" maxlength="512" autocomplete="off">
-            </label>
-            <button type="button" class="btn btn-sm" onclick="zbcDdnsForm(document.getElementById('ddns-env-form'), 'add_env')">Add variable</button>
-          </form>
-          <form id="ddns-env-save-form" class="hidden"></form>
-          <button type="button" class="btn btn-sm btn-primary" onclick="zbcDdnsPost(collectEnv(), 'save_settings')">Save environment</button>
+          <div id="ddns-new-vars" class="space-y-2"></div>
+          <button type="button" class="btn btn-sm w-fit" onclick="zbcDdnsAddVariable()">Add variable</button>
+          <p class="text-xs text-base-content/60">
+            Adding a variable only shows new fields here. Fill them in and press
+            <strong>Save settings</strong> above to store them.
+          </p>
         </div>
       </section>
-    </div>""" + _script() + """
+    </div>""" + _provider_credentials_section(settings) + _script() + """
 <script>
-function collectEnv() {
-  var fields = {action: 'save_settings'};
-  var form = document.getElementById('ddns-settings-form');
-  new FormData(form).forEach(function (value, key) { fields[key] = value; });
-  document.querySelectorAll('input[name^="remove_"]').forEach(function (box) {
-    if (box.checked) fields[box.name] = '1';
-  });
-  document.querySelectorAll('input[name^="value_"]').forEach(function (input) {
-    if (input.value) fields[input.name] = input.value;
-  });
-  return fields;
-}
+(function () {
+  window.zbcDdnsAddVariable = function () {
+    var host = document.getElementById('ddns-new-vars');
+    if (!host) return;
+    var index = host.querySelectorAll('[data-new-var]').length;
+    var row = document.createElement('div');
+    row.setAttribute('data-new-var', '1');
+    row.className = 'grid gap-2 rounded-box border border-base-300 p-3';
+    row.innerHTML =
+      '<label class="form-control"><span class="label-text">Name</span>'
+      + '<input class="input input-sm w-full" type="text" maxlength="63" '
+      + 'name="new_name_' + index + '" placeholder="DDNS_API_KEY"></label>'
+      + '<label class="form-control"><span class="label-text">Value</span>'
+      + '<input class="input input-sm w-full" type="password" maxlength="512" '
+      + 'autocomplete="off" name="new_value_' + index + '"></label>';
+    host.appendChild(row);
+    row.querySelector('input').focus();
+  };
+  window.zbcDdnsSettingsFields = function () {
+    var fields = {action: 'save_settings'};
+    var form = document.getElementById('ddns-settings-form');
+    if (form) new FormData(form).forEach(function (value, key) { fields[key] = value; });
+    document.querySelectorAll('input[name^="remove_"]').forEach(function (box) {
+      if (box.checked) fields[box.name] = '1';
+    });
+    document.querySelectorAll('input[name^="value_"]').forEach(function (input) {
+      if (input.value) fields[input.name] = input.value;
+    });
+    document.querySelectorAll('input[name^="provider_var_"]').forEach(function (input) {
+      if (input.value) fields[input.name] = input.value;
+    });
+    var host = document.getElementById('ddns-new-vars');
+    if (host) {
+      host.querySelectorAll('input[name^="new_name_"], input[name^="new_value_"]')
+        .forEach(function (input) {
+          if (input.value) fields[input.name] = input.value;
+        });
+    }
+    return fields;
+  };
+})();
 </script>"""
     return {"{{SETTINGS}}": content}
 
@@ -402,6 +467,9 @@ def api_ddns(query: dict[str, list[str]]) -> dict[str, Any]:
 
     if action == "test_endpoint":
         return ddns_core.sync_one(_field(query, "id"))
+
+    if action == "test_provider":
+        return ddns_core.test_provider(_field(query, "provider"), settings)
 
     if action == "delete_endpoint":
         identifier = _field(query, "id")
@@ -425,27 +493,17 @@ def api_ddns(query: dict[str, list[str]]) -> dict[str, Any]:
     if action == "save_endpoint":
         identifier = _field(query, "id")
         endpoint = ddns_core.find_endpoint(settings, identifier) if identifier else None
-        raw_credentials = {
-            field: _field(query, f"cred_{field}")
-            for field in ("api_key", "api_secret", "token", "username", "password")
-        }
-        if endpoint:
-            for field, value in list(raw_credentials.items()):
-                old = str((endpoint.get("credentials") or {}).get(field) or "")
-                # A masked or blank field keeps the previously saved secret.
-                if not value or value.startswith("********"):
-                    raw_credentials[field] = old
+        enabled_raw = _field(query, "enabled")
+        enabled = (
+            enabled_raw in {"1", "true", "yes", "on"}
+            if enabled_raw else bool((endpoint or {}).get("enabled", True))
+        )
         raw = {
-            "name": _field(query, "name"),
-            "provider": _field(query, "provider", "spaceship"),
+            "provider": _field(query, "provider"),
             "domain": _field(query, "domain"),
-            "record": _field(query, "record", "@"),
-            "type": _field(query, "type", "A"),
+            "address": _field(query, "address"),
             "ttl": _field(query, "ttl", "3600"),
-            "ip": _field(query, "ip"),
-            "zone_id": _field(query, "zone_id"),
-            "enabled": _field(query, "enabled") in {"1", "true", "yes", "on"},
-            "credentials": raw_credentials,
+            "enabled": enabled,
         }
         try:
             clean = ddns_core.validate_endpoint(raw, endpoint)
@@ -459,7 +517,7 @@ def api_ddns(query: dict[str, list[str]]) -> dict[str, Any]:
         else:
             settings["endpoints"].append(clean)
         ddns_core.save_settings(settings)
-        return _ok(f"Saved endpoint '{clean['name']}'.", id=clean["id"])
+        return _ok(f"Saved endpoint '{clean['domain']}'.", id=clean["id"])
 
     if action in ("save_settings", "add_env"):
         interval_raw = _field(query, "sync_interval")
@@ -481,15 +539,38 @@ def api_ddns(query: dict[str, list[str]]) -> dict[str, Any]:
                 updated = _field(query, f"value_{name}")
                 if updated:
                     settings["env"][name] = updated
-        new_name = _field(query, "new_name").upper()
-        if new_name:
+        # Settings rows are indexed (new_name_0 / new_value_0, ...) so one save
+        # can add several variables at once. Keep the old unpaired fields too.
+        new_pairs: list[tuple[str, str]] = []
+        for key in sorted(query):
+            match = re.fullmatch(r"new_name_(\d+)", key)
+            if match:
+                new_pairs.append((
+                    _field(query, key).upper(),
+                    _field(query, f"new_value_{match.group(1)}"),
+                ))
+        legacy_name = _field(query, "new_name").upper()
+        if legacy_name:
+            new_pairs.append((legacy_name, _field(query, "new_value")))
+        for new_name, new_value in new_pairs:
+            if not new_name and not new_value:
+                continue
+            if not new_name:
+                return _fail("Enter a name for the new variable.")
             if not ddns_core.ENV_NAME_RE.match(new_name):
                 return _fail("Variable names use A-Z, digits and underscores.")
-            new_value = _field(query, "new_value")
-            if new_value:
-                settings["env"][new_name] = new_value
-            else:
-                return _fail("Enter a value for the new variable.")
+            if not new_value:
+                return _fail(f"Enter a value for {new_name}.")
+            settings["env"][new_name] = new_value
+        # Dedicated provider credential fields override the generic env rows.
+        for provider, aliases in ddns_core.PROVIDER_ENV_ALIASES.items():
+            for field, alias_names in aliases.items():
+                raw_value = _field(query, f"provider_var_{provider}_{field}")
+                if raw_value:
+                    settings["env"][alias_names[0]] = raw_value
+        zone_value = _field(query, "provider_var_cloudflare_zone_id")
+        if zone_value:
+            settings["env"][ddns_core.ZONE_ENV_KEY] = zone_value
         ddns_core.save_settings(settings)
         if _scheduler is not None:
             _scheduler.ensure_job(

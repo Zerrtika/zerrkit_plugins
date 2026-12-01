@@ -35,7 +35,23 @@ if str(CONTROL_PANEL) not in sys.path:
 import host  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-SETTINGS_FILE = HERE / "monitor.json"
+# Runtime state lives outside the plugin folder so marketplace updates cannot
+# delete it; old in-folder files are copied on first load.
+_DATA_OVERRIDE = os.environ.get("ZBCP_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_DATA_OVERRIDE).resolve() if _DATA_OVERRIDE else ROOT / "runtime"
+) / "plugin_data" / "win11gamingtoolkit"
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+SETTINGS_FILE = DATA_DIR / "monitor.json"
+_LEGACY_SETTINGS = HERE / "monitor.json"
+if _LEGACY_SETTINGS.is_file() and not SETTINGS_FILE.is_file():
+    try:
+        shutil.copy2(_LEGACY_SETTINGS, SETTINGS_FILE)
+    except OSError:
+        pass
 COLLECTOR = HERE / "collect.ps1"
 
 PAGE_PATH = "/win11-gaming-performance"

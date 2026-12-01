@@ -1,11 +1,13 @@
 """DDNS Toolkit logic: endpoint validation, IP detection and provider adapters.
 
 Only the Python standard library is used. Every provider has a fixed HTTPS base
-URL in this module; request values never choose a URL or a command. Credentials
-may be stored per endpoint or supplied through environment variables using the
-``${NAME}`` syntax (the plugin's own env map plus the panel process environment).
-State lives in ``runtime/plugin_data/ddns_toolkit/`` so a marketplace update does
-not erase endpoints or secrets.
+URL in this module; request values never choose a URL or a command. Endpoints
+store only a full hostname, an address and a TTL. The provider, its credentials
+and the Cloudflare zone ID come from the plugin's env map (or the panel process
+environment); ``${NAME}`` references are resolved there. Older per-endpoint
+provider/credential data is migrated into the env map on load. State lives in
+``runtime/plugin_data/ddns_toolkit/`` so a marketplace update does not erase
+endpoints or secrets.
 """
 
 from __future__ import annotations
@@ -52,17 +54,42 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "cloudflare": {
         "label": "Cloudflare",
         "credentials": ("token",),
-        "hint": "Use a token with Zone:DNS Edit permission; the zone ID goes in the endpoint.",
+        "hint": "Use a token with Zone:DNS Edit permission.",
     },
     "duckdns": {
         "label": "DuckDNS",
         "credentials": ("token",),
-        "hint": "Use the token from duckdns.org; the domain must end in .duckdns.org.",
+        "hint": "Use the token from duckdns.org; the hostname must end in .duckdns.org.",
     },
     "noip": {
         "label": "No-IP",
         "credentials": ("username", "password"),
-        "hint": "Use the No-IP account credentials (or ${ENV} references).",
+        "hint": "Use the No-IP account credentials.",
+    },
+}
+
+# Provider and secret values are read from the plugin env map (or process env).
+PROVIDER_ENV_KEY = "DDNS_PROVIDER"
+ZONE_ENV_KEY = "CLOUDFLARE_ZONE_ID"
+ZONE_ENV_ALIASES = ("CLOUDFLARE_ZONE_ID", "LIBDNS_CLOUDFLARE_ZONE_ID")
+PROVIDER_ENV_NAMES: dict[str, dict[str, str]] = {
+    "spaceship": {"api_key": "SPACESHIP_API_KEY", "api_secret": "SPACESHIP_API_SECRET"},
+    "cloudflare": {"token": "CLOUDFLARE_TOKEN"},
+    "duckdns": {"token": "DUCKDNS_TOKEN"},
+    "noip": {"username": "NOIP_USERNAME", "password": "NOIP_PASSWORD"},
+}
+# Older installs used libdns-style names; accept them as aliases so an existing
+# setup keeps syncing without renaming variables.
+PROVIDER_ENV_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
+    "spaceship": {
+        "api_key": ("SPACESHIP_API_KEY", "LIBDNS_SPACESHIP_APIKEY"),
+        "api_secret": ("SPACESHIP_API_SECRET", "LIBDNS_SPACESHIP_APISECRET"),
+    },
+    "cloudflare": {"token": ("CLOUDFLARE_TOKEN", "LIBDNS_CLOUDFLARE_TOKEN")},
+    "duckdns": {"token": ("DUCKDNS_TOKEN", "LIBDNS_DUCKDNS_TOKEN")},
+    "noip": {
+        "username": ("NOIP_USERNAME", "LIBDNS_NOIP_USERNAME"),
+        "password": ("NOIP_PASSWORD", "LIBDNS_NOIP_PASSWORD"),
     },
 }
 
@@ -113,6 +140,64 @@ def _migrate_legacy() -> None:
 _migrate_legacy()
 
 
+def _legacy_full_name(endpoint: dict[str, Any]) -> str:
+    record = str(endpoint.get("record") or "@")
+    domain = str(endpoint.get("domain") or "")
+    return domain if record == "@" else f"{record}.{domain}"
+
+
+def _default_provider(data: dict[str, Any]) -> str:
+    """Pick a configured provider for endpoints that have no explicit choice."""
+    for name in PROVIDERS:
+        if provider_configured(name, data):
+            return name
+    return next(iter(PROVIDERS))
+
+
+def _migrate_endpoints(data: dict[str, Any]) -> None:
+    """Fold old provider/credential fields into env and keep three endpoint fields.
+
+    The simplified endpoint stores ``domain`` (full hostname), ``address``
+    (IP or ``${ENV}``, blank = auto-detect), ``ttl`` and an explicit ``provider``.
+    Old secrets move into the env map; endpoints without a choice get the first
+    configured provider so the global DDNS_PROVIDER fallback is no longer needed.
+    """
+    env = data.setdefault("env", {})
+    if not isinstance(env, dict):
+        env = data["env"] = {}
+    migrated: list[dict[str, Any]] = []
+    for item in data.get("endpoints", []):
+        if not isinstance(item, dict):
+            continue
+        if "address" in item:
+            if not item.get("provider") or item.get("provider") not in PROVIDERS:
+                item["provider"] = _default_provider(data)
+            migrated.append(item)
+            continue
+        provider = str(item.get("provider") or "").strip().lower()
+        credentials = item.get("credentials") or {}
+        if isinstance(credentials, dict):
+            for field, env_name in PROVIDER_ENV_NAMES.get(provider, {}).items():
+                value = str(credentials.get(field) or "")
+                if value and env_name not in env:
+                    env[env_name] = value
+        zone_id = str(item.get("zone_id") or "")
+        if provider == "cloudflare" and zone_id and ZONE_ENV_KEY not in env:
+            env[ZONE_ENV_KEY] = zone_id
+        migrated.append({
+            "id": str(item.get("id") or uuid.uuid4().hex[:12]),
+            "provider": provider if provider in PROVIDERS else _default_provider(data),
+            "domain": _legacy_full_name(item),
+            "address": str(item.get("ip") or "")[:200],
+            "ttl": item.get("ttl", 3600),
+            "enabled": bool(item.get("enabled", True)),
+            "last_ip": str(item.get("last_ip") or ""),
+            "last_sync": str(item.get("last_sync") or ""),
+            "last_result": str(item.get("last_result") or "n/a"),
+        })
+    data["endpoints"] = migrated
+
+
 def load_settings() -> dict[str, Any]:
     data = json.loads(json.dumps(DEFAULT_SETTINGS))
     try:
@@ -134,6 +219,7 @@ def load_settings() -> dict[str, Any]:
     data["endpoints"] = [
         item for item in (data.get("endpoints") or []) if isinstance(item, dict)
     ]
+    _migrate_endpoints(data)
     try:
         data["sync_interval"] = int(data.get("sync_interval") or 300)
     except (TypeError, ValueError):
@@ -162,6 +248,11 @@ def resolve_secret(value: Any, settings: dict[str, Any] | None = None) -> str:
     return str(env.get(name) or os.environ.get(name) or "")
 
 
+def _env_value(name: str, settings: dict[str, Any] | None = None) -> str:
+    """Read one variable from the plugin env map, then the process env."""
+    return resolve_secret("${" + name + "}", settings)
+
+
 def mask_secret(value: Any) -> str:
     text = resolve_secret(value)
     if not text:
@@ -183,26 +274,151 @@ def resolve_ttl(endpoint: dict[str, Any], settings: dict[str, Any] | None = None
     return ttl
 
 
-def validate_endpoint(raw: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Normalize and validate one endpoint; raises ValueError on bad input."""
-    name = str(raw.get("name") or "").strip()
-    if not 1 <= len(name) <= 60:
-        raise ValueError("Endpoint name must be 1-60 characters.")
+def address_type(address: Any, settings: dict[str, Any] | None = None) -> str:
+    """Infer A/AAAA from an explicit address; a blank address means A auto mode."""
+    resolved = resolve_secret(address, settings)
+    if not resolved:
+        return "A"
+    try:
+        version = ipaddress.ip_address(resolved).version
+    except ValueError as exc:
+        raise ValueError(
+            "Address must be an IPv4/IPv6 address or a ${ENV_NAME} variable."
+        ) from exc
+    return "A" if version == 4 else "AAAA"
+
+
+def resolve_provider(
+    settings: dict[str, Any] | None = None,
+    endpoint: dict[str, Any] | None = None,
+) -> str:
+    """Read the resolver chosen on the endpoint; there is no global fallback."""
+    chosen = str((endpoint or {}).get("provider") or "").strip().lower()
+    if not chosen:
+        raise RuntimeError("Choose a DNS resolver on this endpoint.")
+    if chosen not in PROVIDERS:
+        raise RuntimeError(f"Unknown provider '{chosen}' on this endpoint.")
+    return chosen
+
+
+def provider_credentials(
+    provider: str, settings: dict[str, Any] | None = None
+) -> dict[str, str]:
+    """Read credentials from conventional names or their legacy aliases."""
+    return {
+        field: next(
+            (_env_value(alias, settings) for alias in aliases if _env_value(alias, settings)),
+            "",
+        )
+        for field, aliases in PROVIDER_ENV_ALIASES[provider].items()
+    }
+
+
+def zone_id(settings: dict[str, Any] | None = None) -> str:
+    return next(
+        (_env_value(alias, settings) for alias in ZONE_ENV_ALIASES if _env_value(alias, settings)),
+        "",
+    )
+
+
+def provider_configured(provider: str, settings: dict[str, Any] | None = None) -> bool:
+    """True when all credentials (and Cloudflare's zone ID) are available."""
+    if provider not in PROVIDERS:
+        return False
+    if not all(provider_credentials(provider, settings).values()):
+        return False
+    return provider != "cloudflare" or bool(zone_id(settings))
+
+
+def test_provider(provider: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read-only credential check; never changes a DNS record.
+
+    Spaceship and Cloudflare have list endpoints that authenticate the token.
+    DuckDNS and No-IP expose no read-only auth endpoint, so those only confirm
+    that the required variables are present.
+    """
+    if provider not in PROVIDERS:
+        return {"ok": False, "message": "Unknown provider."}
+    if not provider_configured(provider, settings):
+        return {"ok": False, "message": "Required variables are not set."}
+    credentials = provider_credentials(provider, settings)
+    try:
+        if provider == "spaceship":
+            _request(
+                "https://spaceship.dev/api/v1/dns/records/example.com?take=1&skip=0",
+                headers={
+                    "X-API-Key": credentials["api_key"],
+                    "X-API-Secret": credentials["api_secret"],
+                },
+            )
+        elif provider == "cloudflare":
+            zone = urllib.parse.quote(zone_id(settings), safe="")
+            raw = _request(
+                f"https://api.cloudflare.com/client/v4/zones/{zone}/dns_records?per_page=1",
+                headers={"Authorization": "Bearer " + credentials["token"]},
+            )
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict) or not parsed.get("success"):
+                return {"ok": False, "message": "Cloudflare rejected the request."}
+        elif provider == "duckdns":
+            return {
+                "ok": True,
+                "message": "Token is set (DuckDNS has no read-only test endpoint).",
+            }
+        else:
+            return {
+                "ok": True,
+                "message": "Credentials are set (No-IP has no read-only test endpoint).",
+            }
+    except RuntimeError as exc:
+        message = str(exc)
+        if message.startswith(("HTTP 401", "HTTP 403")):
+            return {"ok": False, "message": "Credentials were rejected."}
+        if message.startswith("HTTP 404"):
+            # Authenticated request for a domain the account does not own.
+            return {"ok": True, "message": "Credentials accepted."}
+        return {"ok": False, "message": message[:300]}
+    except (ValueError, TypeError):
+        return {"ok": False, "message": "Provider returned an unexpected response."}
+    return {"ok": True, "message": f"{PROVIDERS[provider]['label']} credentials accepted."}
+
+
+def split_hostname(host: Any, provider: str) -> tuple[str, str]:
+    """Return ``(record, domain)`` for an adapter from a full hostname."""
+    text = str(host or "").strip().rstrip(".").lower()
+    if provider == "duckdns":
+        return "@", text
+    parts = text.split(".")
+    if len(parts) < 2:
+        raise ValueError("Domain must be a fully qualified hostname.")
+    if len(parts) == 2:
+        return "@", text
+    return parts[0], ".".join(parts[1:])
+
+
+def validate_endpoint(
+    raw: dict[str, Any], existing: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Normalize and validate the three endpoint fields; raises on bad input."""
     provider = str(raw.get("provider") or "").strip().lower()
     if provider not in PROVIDERS:
-        raise ValueError("Choose a known DNS provider.")
-    domain = str(raw.get("domain") or "").strip().rstrip(".").lower()
-    if not DOMAIN_RE.match(domain):
-        raise ValueError("Domain must be a valid fully qualified domain name.")
-    record = str(raw.get("record") or "@").strip()
-    if not RECORD_RE.match(record):
-        raise ValueError("Record name may contain letters, digits, '-', '_' and '*'.")
-    record_type = str(raw.get("type") or "A").strip().upper()
-    if record_type not in ("A", "AAAA"):
-        raise ValueError("Record type must be A or AAAA.")
+        raise ValueError("Choose a DNS resolver for this endpoint.")
+    host = str(raw.get("domain") or "").strip().rstrip(".").lower()
+    if not DOMAIN_RE.match(host):
+        raise ValueError(
+            "Domain must be a fully qualified hostname (e.g. home.example.com)."
+        )
+    address = str(raw.get("address") or "").strip()[:200]
+    if address and not ENV_RE.match(address):
+        try:
+            ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise ValueError(
+                "Address must be an IPv4/IPv6 address or a ${ENV_NAME} variable."
+            ) from exc
     ttl = str(raw.get("ttl") or "3600").strip()
     if ENV_RE.match(ttl):
-        pass  # Stored as a variable; resolved against the endpoint env map at sync.
+        pass  # Resolved against the env map at sync time.
     else:
         try:
             ttl = int(ttl)
@@ -210,37 +426,16 @@ def validate_endpoint(raw: dict[str, Any], existing: dict[str, Any] | None = Non
             raise ValueError("TTL must be a number or a ${ENV_NAME} variable.") from exc
         if not 60 <= ttl <= 86400:
             raise ValueError("TTL must be between 60 and 86400 seconds.")
-    zone_id = str(raw.get("zone_id") or "").strip()
-    if provider == "cloudflare" and not ZONE_RE.match(zone_id):
-        raise ValueError("Cloudflare needs a hexadecimal zone ID (16-64 characters).")
-    if provider == "duckdns" and not DUCKDNS_RE.match(domain):
-        raise ValueError("DuckDNS domains must end in .duckdns.org.")
-    raw_credentials = raw.get("credentials")
-    if not isinstance(raw_credentials, dict):
-        raw_credentials = {}
-    credentials: dict[str, str] = {}
-    for field in PROVIDERS[provider]["credentials"]:
-        credentials[field] = str(raw_credentials.get(field) or "").strip()[:512]
-    ip = str(raw.get("ip") or "").strip()[:200]
-    if ip:
-        resolved = resolve_secret(ip)
-        if resolved and not _valid_ip(resolved, record_type):
-            raise ValueError("Fixed IP must be a valid address for the record type (or ${ENV}).")
-    identifier = str(existing.get("id") or "").strip() if existing else ""
+    identifier = str((existing or {}).get("id") or "").strip()
     if identifier and not ID_RE.match(identifier):
         identifier = ""
     return {
         "id": identifier or uuid.uuid4().hex[:12],
-        "name": name,
         "provider": provider,
-        "domain": domain,
-        "record": record,
-        "type": record_type,
+        "domain": host,
+        "address": address,
         "ttl": ttl,
         "enabled": bool(raw.get("enabled", True)),
-        "ip": ip,
-        "zone_id": zone_id,
-        "credentials": credentials,
         "last_ip": str((existing or {}).get("last_ip") or ""),
         "last_sync": str((existing or {}).get("last_sync") or ""),
         "last_result": str((existing or {}).get("last_result") or "n/a"),
@@ -310,8 +505,12 @@ def current_ip(record_type: str, settings: dict[str, Any], endpoint: dict[str, A
 
 
 def full_name(endpoint: dict[str, Any]) -> str:
-    record = str(endpoint.get("record") or "@")
-    return str(endpoint["domain"]) if record == "@" else f"{record}.{endpoint['domain']}"
+    """Full DNS name, including the record prefix."""
+    if endpoint.get("full_host"):
+        return str(endpoint["full_host"])
+    if "address" in endpoint or "record" not in endpoint:
+        return str(endpoint["domain"])
+    return _legacy_full_name(endpoint)
 
 
 # --- provider adapters -----------------------------------------------------------
@@ -423,13 +622,28 @@ ADAPTERS = {
 def sync_endpoint(
     endpoint: dict[str, Any], settings: dict[str, Any]
 ) -> tuple[str, str]:
-    """Sync one endpoint. Returns ``(outcome, ip)``; raises on failure."""
-    provider = str(endpoint.get("provider") or "")
-    adapter = ADAPTERS.get(provider)
-    if adapter is None:
-        raise RuntimeError(f"Unknown provider '{provider}'.")
-    ip = current_ip(str(endpoint.get("type") or "A"), settings, endpoint)
-    outcome = adapter(endpoint, ip, settings)
+    """Sync one endpoint. Returns ``(outcome, ip)``; raises on failure.
+
+    Provider, credentials and zone ID are resolved from the env map once per
+    run; the endpoint itself only carries domain, address and TTL.
+    """
+    provider = resolve_provider(settings, endpoint)
+    adapter = ADAPTERS[provider]
+    record_type = address_type(endpoint.get("address"), settings)
+    record, domain = split_hostname(endpoint.get("domain"), provider)
+    effective = dict(endpoint)
+    effective.update({
+        "provider": provider,
+        "full_host": str(endpoint.get("domain") or ""),
+        "domain": domain,
+        "record": record,
+        "type": record_type,
+        "ip": str(endpoint.get("address") or ""),
+        "zone_id": zone_id(settings) if provider == "cloudflare" else "",
+        "credentials": provider_credentials(provider, settings),
+    })
+    ip = current_ip(record_type, settings, effective)
+    outcome = adapter(effective, ip, settings)
     return outcome, ip
 
 
@@ -443,7 +657,7 @@ def sync_endpoints(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     lines: list[str] = []
     updated = unchanged = failed = skipped = 0
     for endpoint in data.get("endpoints", []):
-        name = str(endpoint.get("name") or endpoint.get("id") or "endpoint")
+        name = str(endpoint.get("domain") or endpoint.get("id") or "endpoint")
         if not endpoint.get("enabled", True):
             lines.append(f"{name}: skipped (disabled)")
             skipped += 1
@@ -486,6 +700,7 @@ def sync_one(identifier: str) -> dict[str, Any]:
     endpoint = find_endpoint(settings, identifier)
     if endpoint is None:
         return {"ok": False, "message": "Endpoint not found.", "lines": []}
+    name = str(endpoint.get("domain") or endpoint.get("id") or "endpoint")
     try:
         outcome, ip = sync_endpoint(endpoint, settings)
         endpoint["last_ip"] = ip
@@ -494,13 +709,13 @@ def sync_one(identifier: str) -> dict[str, Any]:
         save_settings(settings)
         return {
             "ok": True,
-            "message": f"{endpoint['name']}: {outcome} {ip}",
-            "lines": [f"{endpoint['name']}: {outcome} {ip}"],
+            "message": f"{name}: {outcome} {ip}",
+            "lines": [f"{name}: {outcome} {ip}"],
         }
     except Exception as exc:
         endpoint["last_result"] = "failed"
         save_settings(settings)
-        message = f"{endpoint['name']}: FAILED {type(exc).__name__}: {exc}"
+        message = f"{name}: FAILED {type(exc).__name__}: {exc}"
         return {"ok": False, "message": message, "lines": [message]}
 
 

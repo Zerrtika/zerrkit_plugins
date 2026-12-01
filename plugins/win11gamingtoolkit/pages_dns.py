@@ -12,7 +12,9 @@ from __future__ import annotations
 import html
 import ipaddress
 import json
+import os
 import random
+import shutil
 import re
 import socket
 import struct
@@ -32,7 +34,23 @@ if str(CONTROL_PANEL) not in sys.path:
 import host
 
 HERE = Path(__file__).resolve().parent
-DNS_FILE = HERE / "dns_settings.json"
+# Runtime state lives outside the plugin folder so marketplace updates cannot
+# delete it; old in-folder files are copied on first load.
+_DATA_OVERRIDE = os.environ.get("ZBCP_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_DATA_OVERRIDE).resolve() if _DATA_OVERRIDE else ROOT / "runtime"
+) / "plugin_data" / "win11gamingtoolkit"
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+DNS_FILE = DATA_DIR / "dns_settings.json"
+_LEGACY_DNS_FILE = HERE / "dns_settings.json"
+if _LEGACY_DNS_FILE.is_file() and not DNS_FILE.is_file():
+    try:
+        shutil.copy2(_LEGACY_DNS_FILE, DNS_FILE)
+    except OSError:
+        pass
 DNS_PATH = "/win11-gaming-dns"
 DNS_TIMEOUT = 2.0
 _CMD_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if host.IS_WINDOWS else 0

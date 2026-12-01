@@ -2,7 +2,7 @@
   "key": "win11gamingtoolkit",
   "name": "Win11GamingToolkit",
   "description": "Windows 11 gaming toolkit: host overview, tweak recommendations, library/service/telemetry controls, DNS latency checks and a per-process performance meter in one sidebar dropdown.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "author": "Zerrtika",
   "platforms": {
     "windows": { "launcher": "" }
