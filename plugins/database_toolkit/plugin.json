@@ -1,0 +1,84 @@
+{
+  "key": "database_toolkit",
+  "name": "Database Toolkit",
+  "description": "Toolkit to manage MySQL, MariaDB, PostgreSQL and MongoDB: deploy and control their Docker containers, manage schemas and users, run saved SQL with a linter and schedule backups.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "", "requirements": ["docker"] },
+    "linux": { "launcher": "", "requirements": ["docker"] },
+    "macos": { "launcher": "", "requirements": ["docker"] }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "dependencies": ["docker_toolkit"],
+  "hooks": {
+    "home_widgets": {
+      "template": "home_widget.html",
+      "handler": "home_widget"
+    }
+  },
+  "pages": {
+    "engines": {
+      "path": "/database/engines",
+      "title": "Database Toolkit · Engines",
+      "nav": "Engines",
+      "icon": "chip",
+      "group": "Database Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "engines.html",
+      "handler": "render_engines"
+    },
+    "schemas": {
+      "path": "/database/schemas",
+      "title": "Database Toolkit · Schemas",
+      "nav": "Schemas",
+      "icon": "list",
+      "group": "Database Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "schemas.html",
+      "handler": "render_schemas"
+    },
+    "sql": {
+      "path": "/database/sql",
+      "title": "Database Toolkit · SQL",
+      "nav": "SQL executor",
+      "icon": "chip",
+      "group": "Database Toolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "sql.html",
+      "handler": "render_sql"
+    },
+    "backups": {
+      "path": "/database/backups",
+      "title": "Database Toolkit · Backups",
+      "nav": "Backups",
+      "icon": "list",
+      "group": "Database Toolkit",
+      "order": 3,
+      "kind": "html",
+      "template": "backups.html",
+      "handler": "render_backups"
+    },
+    "api": {
+      "path": "/api/database",
+      "title": "Database Toolkit actions",
+      "kind": "json",
+      "handler": "api_database"
+    },
+    "api_status": {
+      "path": "/api/database/status",
+      "title": "Database Toolkit widget status",
+      "kind": "json",
+      "handler": "db_status"
+    }
+  }
+}

@@ -28,7 +28,7 @@
       "key": "docker_toolkit",
       "name": "Docker Toolkit",
       "description": "Card-based manager for host containers, Compose projects (linted YAML/.env editor), volumes (driver selector, advanced host path/options/labels) and networks; checks the daemon and offers to start it. Caddy/HAProxy containers stay read-only with a link to Reverse Proxy Toolkit.",
-      "version": "0.0.18",
+      "version": "0.0.19",
       "zip": "archives/DockerToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     },
@@ -47,6 +47,30 @@
       "version": "0.0.7",
       "zip": "archives/DDNSToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "networking_toolkit",
+      "name": "Networking Toolkit",
+      "description": "Toolkit to manage networking: list active ports with bind addresses, state, owning processes/containers and firewall blocks, plus a colour-coded port map.",
+      "version": "0.0.1",
+      "zip": "archives/NetworkingToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "database_toolkit",
+      "name": "Database Toolkit",
+      "description": "Toolkit to manage MySQL, MariaDB, PostgreSQL and MongoDB in Docker: schemas/users, a linted SQL executor with saved queries, scheduled backups and a homepage storage widget. Requires Docker Toolkit.",
+      "version": "0.0.1",
+      "zip": "archives/DatabaseToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "firewall_toolkit",
+      "name": "Firewall Toolkit",
+      "description": "Linux-only toolkit to manage iptables, UFW and nftables: enable engines, install missing ones, browse zones/chains and rules, add rules and remove or disable existing ones.",
+      "version": "0.0.1",
+      "zip": "archives/FirewallToolkit.zip",
+      "platforms": ["linux"]
     }
   ]
 }

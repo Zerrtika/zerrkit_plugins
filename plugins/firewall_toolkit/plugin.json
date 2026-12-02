@@ -1,0 +1,81 @@
+{
+  "key": "firewall_toolkit",
+  "name": "Firewall Toolkit",
+  "description": "Toolkit to manage Linux firewall rules for iptables, UFW and nftables: enable engines, inspect zones/chains and rules, add rules and remove or disable existing ones.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "linux": { "launcher": "" }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "hooks": {
+    "home_widgets": {
+      "template": "home_widget.html",
+      "handler": "home_widget"
+    }
+  },
+  "pages": {
+    "engines": {
+      "path": "/firewall/engines",
+      "title": "Firewall Toolkit · Engines",
+      "nav": "Engines",
+      "icon": "chip",
+      "group": "Firewall Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "engines.html",
+      "handler": "render_engines"
+    },
+    "iptables": {
+      "path": "/firewall/iptables",
+      "title": "Firewall Toolkit · iptables",
+      "nav": "iptables",
+      "icon": "list",
+      "group": "Firewall Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "iptables.html",
+      "handler": "render_iptables"
+    },
+    "ufw": {
+      "path": "/firewall/ufw",
+      "title": "Firewall Toolkit · UFW",
+      "nav": "UFW",
+      "icon": "list",
+      "group": "Firewall Toolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "ufw.html",
+      "handler": "render_ufw"
+    },
+    "nftables": {
+      "path": "/firewall/nftables",
+      "title": "Firewall Toolkit · nftables",
+      "nav": "nftables",
+      "icon": "chip",
+      "group": "Firewall Toolkit",
+      "order": 3,
+      "kind": "html",
+      "template": "nftables.html",
+      "handler": "render_nftables"
+    },
+    "api": {
+      "path": "/api/firewall",
+      "title": "Firewall Toolkit actions",
+      "kind": "json",
+      "handler": "api_firewall"
+    },
+    "api_status": {
+      "path": "/api/firewall/status",
+      "title": "Firewall Toolkit widget status",
+      "kind": "json",
+      "handler": "firewall_status"
+    }
+  }
+}

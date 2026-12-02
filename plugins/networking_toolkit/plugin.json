@@ -1,0 +1,49 @@
+{
+  "key": "networking_toolkit",
+  "name": "Networking Toolkit",
+  "description": "Toolkit to manage networking: list active ports with bind addresses, listening state, owning processes and containers, plus a colour-coded port map.",
+  "version": "0.0.1",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "" },
+    "linux": { "launcher": "" },
+    "macos": { "launcher": "" }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "pages": {
+    "ports": {
+      "path": "/network/ports",
+      "title": "Networking Toolkit · Ports",
+      "nav": "Ports",
+      "icon": "list",
+      "group": "Networking Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "ports.html",
+      "handler": "render_ports"
+    },
+    "map": {
+      "path": "/network/map",
+      "title": "Networking Toolkit · Port map",
+      "nav": "Port map",
+      "icon": "chip",
+      "group": "Networking Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "map.html",
+      "handler": "render_map"
+    },
+    "api": {
+      "path": "/api/network/ports",
+      "title": "Network port inventory",
+      "kind": "json",
+      "handler": "api_ports"
+    }
+  }
+}

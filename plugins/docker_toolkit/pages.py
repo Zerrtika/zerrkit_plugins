@@ -761,6 +761,8 @@ def _list_containers(binary: str, all_containers: bool = True) -> list[dict[str,
             managed_by == "reverse_proxy_toolkit" or by_name
             or project in {"caddy", "haproxy"}
         )
+        # Database Toolkit containers are likewise owned by another plugin's UI.
+        db_owned = managed_by == "database_toolkit" or name.startswith("zbc-db-")
         rows.append({
             "id": identifier,
             "name": name,
@@ -768,6 +770,7 @@ def _list_containers(binary: str, all_containers: bool = True) -> list[dict[str,
             "status": status,
             "ports": ports,
             "proxy": proxy if owned and proxy in {"caddy", "haproxy"} else "",
+            "owner": "database_toolkit" if db_owned else "",
         })
     return rows
 
@@ -850,7 +853,7 @@ def render_containers(query: dict[str, list[str]] | None = None) -> dict[str, st
         rows = _list_containers(binary, show_all) if binary else []
         parts = [_intro(
             "Containers",
-            "Start, stop, restart or remove containers; proxy containers are managed only from Reverse Proxy Toolkit.",
+            "Start, stop, restart or remove containers; proxy and database containers are managed only from their own toolkits.",
             f'<a class="btn btn-sm" href="/docker/containers?all={"0" if show_all else "1"}">'
             f'{"Running only" if show_all else "Show all"}</a>',
         )]
@@ -872,7 +875,21 @@ def render_containers(query: dict[str, list[str]] | None = None) -> dict[str, st
                     if running else
                     '<span class="badge badge-soft badge-ghost badge-sm">Stopped</span>'
                 )
-                if row["proxy"]:
+                if row.get("owner") == "database_toolkit":
+                    # Database engines are deployed and controlled by their own
+                    # plugin; this list only shows their state with a link.
+                    header_right = (
+                        '<div class="flex flex-wrap items-center justify-end gap-1">'
+                        + badge
+                        + '<span class="badge badge-soft badge-info badge-sm">'
+                        "Managed by Database Toolkit</span></div>"
+                    )
+                    actions_html = (
+                        '<div class="card-actions flex-wrap">'
+                        '<a class="btn btn-xs btn-primary ml-auto" '
+                        'href="/database/engines">Manage databases</a></div>'
+                    )
+                elif row["proxy"]:
                     # Keep the proxy markers with the status badge at the top
                     # right; there are no container controls for these rows.
                     header_right = (
@@ -1310,10 +1327,16 @@ def api_containers(payload: dict[str, list[str]] | None = None) -> dict[str, Any
         rows = _list_containers(binary, True)
         target = _resolve(rows, _field(payload, "target"), "container")
         managed = next(
-            (row for row in rows if (row["id"] or row["name"]) == target and row["proxy"]),
+            (row for row in rows if (row["id"] or row["name"]) == target
+             and (row["proxy"] or row.get("owner"))),
             None,
         )
         if managed:
+            if managed.get("owner") == "database_toolkit":
+                return _fail(
+                    "This container is managed by Database Toolkit; "
+                    "use /database/engines instead."
+                )
             return _fail(
                 "This container is managed by Reverse Proxy Toolkit; "
                 f"use /proxy/{managed['proxy']} instead."
@@ -1556,7 +1579,8 @@ def api_service(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 status["message"], state=status["state"], version=status["version"]
             )
             if docker and status["state"] == "running":
-                rows = [row for row in _list_containers(docker, True) if not row["proxy"]]
+                rows = [row for row in _list_containers(docker, True)
+                        if not row["proxy"] and not row.get("owner")]
                 result["running"] = sum(
                     1 for row in rows if row["status"].startswith("Up")
                 )
@@ -1625,7 +1649,8 @@ def home_widget(query: dict[str, list[str]] | None = None) -> dict[str, str]:
     }[state]
     kind = {"running": "success", "stopped": "error", "cli_missing": "warning"}[state]
     rows = (
-        [row for row in _list_containers(docker, True) if not row["proxy"]]
+        [row for row in _list_containers(docker, True)
+         if not row["proxy"] and not row.get("owner")]
         if state == "running" else []
     )
     running = sum(1 for row in rows if row["status"].startswith("Up"))
