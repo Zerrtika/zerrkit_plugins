@@ -679,8 +679,13 @@ def compose_container_ids(proxy: str) -> set[str]:
     if not argv or not file.is_file():
         return set()
     # -a matters: a stopped container still belongs to the current project and
-    # must not be mistaken for a leftover from an older install.
-    ok, output = run([*argv, "-f", str(file), "ps", "-aq"], 15)
+    # must not be mistaken for a leftover from an older install. Use {{.ID}}
+    # rather than -q: compose -q prints full 64-character IDs while `docker ps`
+    # (used by proxy_containers) reports 12-character short IDs, so the two
+    # sets would never match and every current proxy looked like a leftover.
+    ok, output = run(
+        [*argv, "-f", str(file), "ps", "-a", "--format", "{{.ID}}"], 15
+    )
     return {word for word in output.split() if word} if ok else set()
 
 
