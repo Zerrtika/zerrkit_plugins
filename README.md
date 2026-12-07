@@ -18,6 +18,28 @@ Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
 - `plugins/<key>/` — plugin source: `plugin.json` plus service code, or
   `pages.py` and templates for dashboard plugins.
 
+## Published plugins
+
+| Plugin | Version | Platforms |
+| --- | --- | --- |
+| SimpleReverseProxy | 0.0.3 | Windows, macOS, Linux |
+| System Monitor | 0.0.3 | Windows, macOS, Linux |
+| Docker Toolkit | 0.0.19 | Windows, macOS, Linux |
+| Reverse Proxy Toolkit | 0.1.0 | Windows, macOS, Linux |
+| DDNS Toolkit | 0.0.7 | Windows, macOS, Linux |
+| Networking Toolkit | 0.0.1 | Windows, macOS, Linux |
+| Database Toolkit | 0.0.1 | Windows, macOS, Linux |
+| Firewall Toolkit | 0.0.1 | Linux only |
+| Credentials Toolkit | 0.1.0 | Windows, macOS, Linux |
+| SSH Toolkit | 0.1.0 | Windows, macOS, Linux |
+| Win11GamingToolkit | 0.0.2 | Windows only |
+
+Versions come from `marketplace.json` and each `plugin.json`; check those files
+for the authoritative values. Reverse Proxy Toolkit and Database Toolkit declare
+a dependency on Docker Toolkit, and SSH Toolkit can use Credentials Toolkit as an
+optional auth source. Dependencies are enforced by the core at install and
+enable time.
+
 ## Install a plugin
 
 Run the control panel, open `/plugins/marketplace` and choose **Install**.
