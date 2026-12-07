@@ -1,0 +1,56 @@
+{
+  "key": "ssh_toolkit",
+  "name": "SSH Toolkit",
+  "description": "Browser SSH terminal with saved connections, sessions that survive tab refresh/re-login, shell key handling for editors, and optional Credentials Toolkit auth sources.",
+  "version": "0.1.0",
+  "author": "ZerrKit",
+  "platforms": {
+    "windows": {"launcher": ""},
+    "linux": {"launcher": ""},
+    "macos": {"launcher": ""}
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "pages": {
+    "connections": {
+      "path": "/ssh/connections",
+      "title": "SSH Toolkit",
+      "nav": "Connections",
+      "icon": "chip",
+      "group": "SSH Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "connections.html",
+      "handler": "render_connections"
+    },
+    "terminal": {
+      "path": "/ssh/terminal",
+      "title": "SSH Terminal",
+      "nav": "Terminal",
+      "icon": "chip",
+      "group": "SSH Toolkit",
+      "order": 1,
+      "kind": "html",
+      "template": "terminal.html",
+      "handler": "render_terminal"
+    },
+    "api": {
+      "path": "/api/ssh",
+      "title": "SSH connections",
+      "kind": "json",
+      "handler": "api_ssh"
+    },
+    "api_credentials": {
+      "path": "/api/ssh/credentials",
+      "title": "Credential sources",
+      "kind": "json",
+      "handler": "api_ssh_credentials"
+    }
+  },
+  "hooks": {}
+}

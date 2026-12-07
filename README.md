@@ -6,8 +6,9 @@ This repository is its marketplace: it holds the published catalog, extension
 sources and ready-to-install archives shown on the toolkit's
 `/plugins/marketplace` page. Nothing is built in, so this is where
 SimpleReverseProxy, System Monitor, Docker Toolkit, Reverse Proxy Toolkit,
-DDNS Toolkit, Networking Toolkit, Database Toolkit, Linux-only Firewall Toolkit
-and the optional Windows toolkit (Win11GamingToolkit) live.
+DDNS Toolkit, Networking Toolkit, Database Toolkit, Linux-only Firewall Toolkit,
+Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
+(Win11GamingToolkit) live.
 
 ## What is here
 

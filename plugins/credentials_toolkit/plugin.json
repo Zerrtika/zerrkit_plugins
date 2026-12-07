@@ -1,0 +1,39 @@
+{
+  "key": "credentials_toolkit",
+  "name": "Credentials Toolkit",
+  "description": "Toolkit to save and manage credentials: name, username, optional password and optional RSA/Ed25519/ECDSA key, with password and key generation.",
+  "version": "0.1.0",
+  "author": "ZerrKit",
+  "platforms": {
+    "windows": {"launcher": ""},
+    "linux": {"launcher": ""},
+    "macos": {"launcher": ""}
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "pages": {
+    "vault": {
+      "path": "/credentials/vault",
+      "title": "Credentials Toolkit",
+      "nav": "Vault",
+      "icon": "chip",
+      "group": "Credentials Toolkit",
+      "order": 0,
+      "kind": "html",
+      "template": "vault.html",
+      "handler": "render_vault"
+    },
+    "api": {
+      "path": "/api/credentials",
+      "title": "Credentials actions",
+      "kind": "json",
+      "handler": "api_credentials"
+    }
+  },
+  "hooks": {}
+}

@@ -35,8 +35,8 @@
     {
       "key": "reverse_proxy_toolkit",
       "name": "Reverse Proxy Toolkit",
-      "description": "Deploy Caddy and HAProxy with Docker Compose: port selector, env editor, linted Caddyfile/haproxy.cfg editors with autocomplete and syntax highlighting, extra files and Caddy plugins. Detects/manages leftover containers and legacy config from plugin updates (per-proxy). Translates bind sources to host paths when the panel runs in Docker and correctly matches current containers. Requires Docker Toolkit.",
-      "version": "0.0.16",
+      "description": "Deploy Caddy and HAProxy with Docker Compose: port selector, env editor, linted Caddyfile/haproxy.cfg editors with autocomplete and syntax highlighting, extra files, Caddy plugins and a deployment node selector for named hosts. Detects/manages leftover containers and legacy config from plugin updates (per-proxy). Translates bind sources to host paths when the panel runs in Docker and correctly matches current containers. Requires Docker Toolkit.",
+      "version": "0.1.0",
       "zip": "archives/ReverseProxyToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     },
@@ -71,6 +71,22 @@
       "version": "0.0.1",
       "zip": "archives/FirewallToolkit.zip",
       "platforms": ["linux"]
+    },
+    {
+      "key": "credentials_toolkit",
+      "name": "Credentials Toolkit",
+      "description": "Toolkit to save and manage credentials: name, username, optional password and optional RSA/Ed25519/ECDSA key, with password and key generation.",
+      "version": "0.1.0",
+      "zip": "archives/CredentialsToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "ssh_toolkit",
+      "name": "SSH Toolkit",
+      "description": "Browser SSH terminal with saved connections, sessions that survive tab refresh/re-login, terminal key handling for shells and editors, and optional Credentials Toolkit auth sources.",
+      "version": "0.1.0",
+      "zip": "archives/SSHToolkit.zip",
+      "platforms": ["windows", "linux", "macos"]
     }
   ]
 }

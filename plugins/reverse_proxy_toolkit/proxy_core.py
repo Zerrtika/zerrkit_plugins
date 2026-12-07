@@ -168,6 +168,7 @@ def _defaults() -> dict[str, Any]:
             "email": "",
             "data_root": str(HERE / "data"),
             "auto_deploy": False,
+            "deploy_node": "local",
         },
         "proxies": proxies,
     }
@@ -349,6 +350,10 @@ def validate_global_changes(payload: dict[str, list[str]]) -> dict[str, Any]:
         raise ValueError("Invalid data path.")
     changes["data_root"] = str(Path(root).expanduser().resolve())
     changes["auto_deploy"] = _value(payload, "auto_deploy", "") in {"1", "true", "on", "yes"}
+    node = _value(payload, "deploy_node", str(current.get("deploy_node", "local"))).strip().lower()
+    if node and node != "local" and not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", node):
+        raise ValueError("Invalid deployment node key.")
+    changes["deploy_node"] = node or "local"
     return changes
 
 

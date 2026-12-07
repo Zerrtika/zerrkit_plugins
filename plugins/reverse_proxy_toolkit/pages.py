@@ -20,6 +20,41 @@ if _spec is None or _spec.loader is None:
 core = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(core)
 
+try:  # core node registry (unavailable in older panels → local deployment only)
+    import nodes as core_nodes
+except ImportError:  # pragma: no cover - older panel
+    core_nodes = None  # type: ignore[assignment]
+
+
+def _registered_nodes() -> list[dict[str, Any]]:
+    try:
+        return list(core_nodes.public_nodes()) if core_nodes is not None else []
+    except Exception:
+        return []
+
+
+def _node_options(current: str) -> str:
+    options = ['<option value="local">This host (local)</option>']
+    for node in _registered_nodes():
+        selected = " selected" if node["key"] == current else ""
+        options.append(
+            f'<option value="{_e(node["key"])}"{selected}>'
+            f'{_e(node["name"])}</option>'
+        )
+    return "".join(options)
+
+
+def _remote(node_key: str, action: str, proxy: str = "") -> dict[str, Any] | None:
+    """Forward a fixed deployment action to a named peer node."""
+    if not node_key or node_key == "local" or core_nodes is None:
+        return None
+    valid = {node["key"] for node in _registered_nodes()}
+    if node_key not in valid:
+        return _fail("Unknown or disabled node.")
+    return core_nodes.call_node(
+        node_key, "/api/node/proxy/deploy", {"action": action, "proxy": proxy}
+    )
+
 
 def _e(value: Any) -> str:
     return html.escape(str(value), quote=True)
@@ -345,8 +380,10 @@ def _proxy_script(proxy: str) -> str:
   });
   document.querySelectorAll('[data-proxy-action]').forEach(function (button) {
     button.addEventListener('click', function () {
+      var picker = document.getElementById('proxy-node');
       window.zbcProxyPost('/api/proxy/deploy',
-        {action: button.dataset.proxyAction, proxy: PROXY}, refreshStatus);
+        {action: button.dataset.proxyAction, proxy: PROXY,
+         node: picker ? picker.value : 'local'}, refreshStatus);
     });
   });
   document.querySelectorAll('[data-proxy-logs]').forEach(function (button) {
@@ -436,6 +473,10 @@ _SETTINGS_SCRIPT = """
       if (button.dataset.networkFrom) {
         var el = document.querySelector(button.dataset.networkFrom);
         if (el) fields.network = el.value;
+      }
+      if (button.dataset.proxySettings === 'deploy_all' || button.dataset.proxySettings === 'stop_all') {
+        var picker = document.getElementById('proxy-global-node');
+        fields.node = picker ? picker.value : 'local';
       }
       window.zbcProxyPost('/api/proxy/settings', fields);
     });
@@ -741,11 +782,18 @@ def render_proxy(proxy: str, query: dict[str, list[str]] | None = None) -> dict[
         controls += (
             '<button type="button" class="btn btn-xs btn-ghost" data-proxy-logs>Logs</button>'
         )
+        default_node = str(glob.get("deploy_node", "local"))
+        node_picker = (
+            '<label class="form-control"><span class="label-text">Deploy to node</span>'
+            '<select id="proxy-node" class="select select-bordered select-xs w-full">'
+            + _node_options(default_node) + '</select></label>'
+        )
         parts.append(
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-2">'
             '<h3 class="card-title text-base">Deployment</h3>'
             f'<p class="text-sm">Network: <code>{_e(glob["network"])}</code> · Ports: '
             f'<code>{_e(", ".join(config["ports"]) or "none")}</code></p>'
+            + node_picker
             + '<ul id="proxy-status-list" class="text-sm list-disc ml-5">'
             + ("".join(f"<li>{_e(line)}</li>" for line in status[:12])
                if status else "<li>Not running.</li>")
@@ -943,7 +991,10 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
             '<div class="overflow-x-auto"><table class="table table-sm table-zebra">'
             "<thead><tr><th>Proxy</th><th>State</th><th>Config</th><th>Ports</th></tr></thead>"
             f'<tbody>{"".join(rows)}</tbody></table></div>'
-            '<div class="flex flex-wrap gap-2">'
+            '<div class="flex flex-wrap items-end gap-2">'
+            '<label class="form-control"><span class="label-text">Deploy to node</span>'
+            '<select id="proxy-global-node" name="deploy_node" class="select select-bordered select-sm w-full">'
+            + _node_options(str(glob.get("deploy_node", "local"))) + '</select></label>'
             '<button type="button" class="btn btn-sm btn-success" data-proxy-settings="deploy_all">'
             "Deploy all enabled</button>"
             '<button type="button" class="btn btn-sm btn-warning" data-proxy-settings="stop_all">'
@@ -1146,6 +1197,15 @@ def api_deploy(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 names={key: core.PROXIES[key]["name"] for key in core.PROXIES},
             )
         proxy = _proxy_key(payload)
+        if action in {"up", "down", "restart"}:
+            node_key = _value(payload, "node") or str(
+                core.state()["global"].get("deploy_node", "local")
+            )
+            remote = _remote(node_key, action, proxy)
+            if remote is not None:
+                return remote
+            if node_key not in {"", "local"}:
+                return _fail("Unknown or disabled node.")
         compose_cmd = core.compose_command()
         if not compose_cmd:
             return _fail("Docker CLI or docker-compose was not found on PATH.")
@@ -1185,6 +1245,15 @@ def api_settings(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
     try:
         action = _value(payload, "action", "save")
         data = core.state()
+        if action in {"deploy_all", "stop_all"}:
+            node_key = _value(payload, "node") or str(
+                data["global"].get("deploy_node", "local")
+            )
+            remote = _remote(node_key, action)
+            if remote is not None:
+                return remote
+            if node_key not in {"", "local"}:
+                return _fail("Unknown or disabled node.")
         docker = core.binary()
         if action == "save":
             changes = core.validate_global_changes(payload or {})

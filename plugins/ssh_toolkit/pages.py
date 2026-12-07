@@ -1,0 +1,518 @@
+"""HTTP and WebSocket handlers for SSH Toolkit."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("zbc_ssh_core", HERE / "ssh_core.py")
+core = importlib.util.module_from_spec(_spec)
+assert _spec.loader is not None
+_spec.loader.exec_module(core)
+
+
+def _e(value: Any) -> str:
+    return html.escape(str(value or ""), quote=True)
+
+
+def _field(query: dict[str, list[str]] | None, name: str, default: str = "") -> str:
+    values = (query or {}).get(name) or []
+    return str(values[0]) if values else default
+
+
+def _connection(name: str) -> dict[str, Any] | None:
+    for item in core.load_connections():
+        if item["name"] == name:
+            return item
+    return None
+
+
+def _rows() -> str:
+    entries = core.load_connections()
+    if not entries:
+        return '<p class="text-sm opacity-70">No connections saved yet.</p>'
+    parts = ['<div class="overflow-x-auto"><table class="table table-sm w-full">',
+             '<thead><tr><th>Name</th><th>Host</th><th>User</th><th>Auth</th><th></th></tr></thead><tbody>']
+    for item in entries:
+        name = _e(item["name"])
+        auth = _e(item["auth_source"])
+        if item["auth_source"] == "credential":
+            auth += f' ({_e(item["credential"])})'
+        parts.append(
+            '<tr class="border-b border-base-300">'
+            f'<td class="font-mono">{name}</td>'
+            f'<td class="font-mono">{_e(item["host"])}:{item["port"]}</td>'
+            f'<td>{_e(item["username"]) or "—"}</td><td>{auth}</td>'
+            '<td class="flex flex-wrap gap-1">'
+            f'<a class="btn btn-xs btn-primary" href="/ssh/terminal?connection={name}">Open</a>'
+            f'<button class="btn btn-xs" data-ssh-edit="{name}">Edit</button>'
+            f'<button class="btn btn-xs btn-error" data-ssh-delete="{name}">Delete</button>'
+            '</td></tr>'
+        )
+    parts.append('</tbody></table></div>')
+    return "".join(parts)
+
+
+def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
+    choices = core.credential_choices()
+    options = '<option value="">None</option>' + "".join(
+        f'<option value="{_e(item["name"])}">{_e(item["name"])}'
+        f'{" (" + _e(item["username"]) + ")" if item["username"] else ""}</option>'
+        for item in choices
+    )
+    markup = f"""
+<div class="space-y-6">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div><h1 class="text-2xl font-semibold">SSH Toolkit</h1>
+      <p class="text-sm opacity-70">Save connections and open persistent browser terminals.</p></div>
+    <a class="btn btn-sm" href="/ssh/terminal">Open terminal</a>
+  </div>
+  <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
+    <h2 class="card-title text-lg">Saved connections</h2>{_rows()}
+  </div></section>
+  <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
+    <h2 class="card-title text-lg">Add or update a connection</h2>
+    <form id="ssh-form" class="grid gap-3 md:grid-cols-2">
+      <label class="form-control"><span class="label-text">Name</span>
+        <input class="input input-bordered w-full" id="ssh-name" required></label>
+      <label class="form-control"><span class="label-text">Host</span>
+        <input class="input input-bordered w-full" id="ssh-host" required placeholder="server.example.com"></label>
+      <label class="form-control"><span class="label-text">Port</span>
+        <input class="input input-bordered w-full" type="number" id="ssh-port" value="22" min="1" max="65535"></label>
+      <label class="form-control"><span class="label-text">Username</span>
+        <input class="input input-bordered w-full" id="ssh-user" placeholder="optional"></label>
+      <label class="form-control md:col-span-2"><span class="label-text">Auth source</span>
+        <select class="select select-bordered w-full" id="ssh-source">
+          <option value="none">None (agent / ssh config)</option>
+          <option value="credential">Saved credential (Credentials Toolkit)</option>
+          <option value="password">Password</option>
+          <option value="key">Private key</option>
+        </select></label>
+      <label class="form-control md:col-span-2" id="ssh-credential-row"><span class="label-text">Credential</span>
+        <select class="select select-bordered w-full" id="ssh-credential">{options}</select></label>
+      <label class="form-control md:col-span-2 hidden" id="ssh-password-row"><span class="label-text">Password</span>
+        <input class="input input-bordered w-full" type="password" id="ssh-password"></label>
+      <label class="form-control md:col-span-2 hidden" id="ssh-key-row"><span class="label-text">Private key</span>
+        <textarea class="textarea textarea-bordered w-full font-mono text-xs" id="ssh-key" rows="4"></textarea></label>
+      <div class="md:col-span-2 flex gap-2">
+        <button class="btn btn-primary btn-sm" type="submit">Save connection</button>
+        <button class="btn btn-sm" type="button" id="ssh-clear">Clear</button>
+      </div>
+    </form>
+  </div></section>
+</div>
+<script>
+(function () {{
+  const $ = (id) => document.getElementById(id);
+  const notify = (message, bad) => {{
+    if (window.zbcToast) {{ window.zbcToast(message, bad ? 'error' : 'success'); return; }}
+    alert(message);
+  }};
+  async function post(fields) {{
+    const response = await fetch('/api/ssh', {{ method: 'POST', body: new URLSearchParams(fields) }});
+    return response.json();
+  }}
+  function syncRows() {{
+    const source = $('ssh-source').value;
+    $('ssh-credential-row').classList.toggle('hidden', source !== 'credential');
+    $('ssh-password-row').classList.toggle('hidden', source !== 'password');
+    $('ssh-key-row').classList.toggle('hidden', source !== 'key');
+  }}
+  $('ssh-source').addEventListener('change', syncRows);
+  syncRows();
+  function clearForm() {{
+    ['ssh-name','ssh-host','ssh-user','ssh-password','ssh-key'].forEach(id => $(id).value = '');
+    $('ssh-port').value = '22'; $('ssh-source').value = 'none'; $('ssh-credential').value = '';
+    syncRows();
+  }}
+  $('ssh-clear').addEventListener('click', clearForm);
+  $('ssh-form').addEventListener('submit', async (event) => {{
+    event.preventDefault();
+    const result = await post({{
+      action: 'save', name: $('ssh-name').value, host: $('ssh-host').value,
+      port: $('ssh-port').value, username: $('ssh-user').value,
+      auth_source: $('ssh-source').value, credential: $('ssh-credential').value,
+      password: $('ssh-password').value, key: $('ssh-key').value
+    }});
+    notify(result.message || 'Saved', !result.ok);
+    if (result.ok) {{ clearForm(); location.reload(); }}
+  }});
+  document.querySelectorAll('[data-ssh-delete]').forEach((button) => button.addEventListener('click', async () => {{
+    if (!confirm('Delete connection ' + button.dataset.sshDelete + '?')) return;
+    const result = await post({{ action: 'delete', name: button.dataset.sshDelete }});
+    notify(result.message || 'Deleted', !result.ok);
+    if (result.ok) location.reload();
+  }}));
+  document.querySelectorAll('[data-ssh-edit]').forEach((button) => button.addEventListener('click', async () => {{
+    const result = await post({{ action: 'get', name: button.dataset.sshEdit }});
+    if (!result.ok) {{ notify(result.message, true); return; }}
+    const item = result.connection;
+    $('ssh-name').value = item.name; $('ssh-host').value = item.host;
+    $('ssh-port').value = item.port; $('ssh-user').value = item.username || '';
+    $('ssh-source').value = item.auth_source; $('ssh-credential').value = item.credential || '';
+    $('ssh-password').value = item.password || ''; $('ssh-key').value = item.key || '';
+    syncRows(); $('ssh-name').scrollIntoView({{ behavior: 'smooth' }});
+  }}));
+}})();
+</script>
+"""
+    return {"{{CONNECTIONS}}": markup}
+
+
+TERMINAL_JS = r"""
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const connection = params.get('connection') || '';
+  let sid = localStorage.getItem('zbc_ssh_session');
+  if (!sid || !/^[A-Za-z0-9_-]{8,80}$/.test(sid)) {
+    sid = 's' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    localStorage.setItem('zbc_ssh_session', sid);
+  }
+  $('ssh-session-id').textContent = sid.slice(0, 12);
+  const term = $('ssh-screen');
+  const input = $('ssh-input');
+  let cols = 100, rows = 26;
+  let screen = [], cursorRow = 0, cursorCol = 0;
+  let fg = '', bg = '', bold = false, underline = false;
+  function cell() { return { ch: ' ', cls: '' }; }
+  function reset() {
+    screen = Array.from({ length: rows }, () => Array.from({ length: cols }, cell));
+    cursorRow = 0; cursorCol = 0; fg = ''; bg = ''; bold = false; underline = false;
+  }
+  function classOf() {
+    let cls = (fg ? ' t-' + fg : '') + (bg ? ' b-' + bg : '');
+    if (bold) cls += ' t-bold';
+    if (underline) cls += ' t-underline';
+    return cls.trim();
+  }
+  function put(ch) {
+    if (cursorRow < 0) cursorRow = 0;
+    while (cursorRow >= rows) { screen.push(Array.from({ length: cols }, cell)); rows++; }
+    if (cursorCol >= cols) { cursorCol = 0; cursorRow++; }
+    screen[cursorRow][cursorCol] = { ch: ch, cls: classOf() };
+    cursorCol++;
+  }
+  const colors = ['black','red','green','yellow','blue','magenta','cyan','white'];
+  function sgr(values) {
+    const nums = values.length ? values.map(Number) : [0];
+    for (const n of nums) {
+      if (n === 0) { fg = ''; bg = ''; bold = false; underline = false; }
+      else if (n === 1) bold = true;
+      else if (n === 4) underline = true;
+      else if (n >= 30 && n <= 37) fg = colors[n - 30];
+      else if (n >= 90 && n <= 97) fg = colors[n - 90];
+      else if (n >= 40 && n <= 47) bg = colors[n - 40];
+      else if (n >= 100 && n <= 107) bg = colors[n - 100];
+      else if (n === 39) fg = '';
+      else if (n === 49) bg = '';
+    }
+  }
+  function esc(sequence, final) {
+    const raw = sequence.slice(1, -1);
+    if (final === 'm') { sgr(raw.split(';').filter(Boolean)); return; }
+    if (final === '?' || raw.startsWith('?')) return;
+    const args = raw.split(';').map(v => (v === '' ? 1 : parseInt(v, 10) || 1));
+    const first = args[0];
+    if (final === 'A') cursorRow = Math.max(0, cursorRow - first);
+    else if (final === 'B') cursorRow = Math.min(rows - 1, cursorRow + first);
+    else if (final === 'C') cursorCol = Math.min(cols - 1, cursorCol + first);
+    else if (final === 'D') cursorCol = Math.max(0, cursorCol - first);
+    else if (final === 'H' || final === 'f') {
+      cursorRow = Math.max(0, (args[0] || 1) - 1);
+      cursorCol = Math.max(0, (args[1] || 1) - 1);
+    } else if (final === 'J') {
+      if (first <= 1) {
+        for (let c = cursorCol; c < cols; c++) screen[cursorRow][c] = cell();
+        for (let r = cursorRow + 1; r < rows; r++) screen[r] = Array.from({ length: cols }, cell);
+      } else reset();
+      if (first === 0 && cursorRow < rows - 1) { /* keep remaining lines */ }
+    } else if (final === 'K') {
+      const from = first === 1 ? 0 : cursorCol;
+      const to = first === 2 ? cols : cols;
+      for (let c = from; c < to; c++) screen[cursorRow][c] = cell();
+    }
+  }
+  function write(text) {
+    let i = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '\x1b') {
+        const next = text[i + 1];
+        if (next === '[') {
+          let j = i + 2;
+          while (j < text.length && !/[A-Za-z@~]/.test(text[j])) j++;
+          if (j < text.length) esc(text.slice(i, j + 1), text[j]);
+          i = j + 1; continue;
+        }
+        if (next === ']') {
+          let j = i + 2;
+          while (j < text.length && text[j] !== '\x07' && text[j] !== '\x1b') j++;
+          i = Math.min(text.length, j + 1); continue;
+        }
+        i += 2; continue;
+      }
+      if (ch === '\r') { cursorCol = 0; i++; continue; }
+      if (ch === '\n') { cursorRow++; i++; continue; }
+      if (ch === '\b') { cursorCol = Math.max(0, cursorCol - 1); i++; continue; }
+      if (ch === '\t') { cursorCol = Math.min(cols - 1, (Math.floor(cursorCol / 8) + 1) * 8); i++; continue; }
+      put(ch); i++;
+    }
+    render();
+  }
+  function htmlOf() {
+    return screen.map((line, r) => {
+      let out = '', cls = '';
+      for (let c = 0; c < line.length; c++) {
+        const item = line[c];
+        if (item.cls !== cls) {
+          if (out) out += '</span>';
+          cls = item.cls;
+          out += cls ? '<span class="' + cls + '">' : '';
+        }
+        const escaped = item.ch === '&' ? '&amp;' : item.ch === '<' ? '&lt;' : item.ch === '>' ? '&gt;' : item.ch;
+        out += escaped;
+      }
+      if (cls) out += '</span>';
+      return out;
+    }).join('\n');
+  }
+  function render() { term.innerHTML = htmlOf(); term.scrollTop = term.scrollHeight; }
+  function send(obj) {
+    if (socket && socket.readyState === 1) socket.send(JSON.stringify(obj));
+  }
+  let socket = null;
+  function connect() {
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(scheme + '//' + location.host +
+      '/ws/plugin/ssh_toolkit/terminal?sid=' + encodeURIComponent(sid) +
+      '&connection=' + encodeURIComponent(connection));
+    socket.onopen = () => { $('ssh-state').textContent = 'Connected'; resize(); input.focus(); };
+    socket.onclose = () => {
+      $('ssh-state').textContent = 'Disconnected';
+      write('\r\n\x1b[33m[WebSocket closed — the session stays alive. Reconnecting...]\x1b[0m\r\n');
+      setTimeout(connect, 1500);
+    };
+    socket.onmessage = (event) => {
+      let frame;
+      try { frame = JSON.parse(event.data); } catch (e) { return; }
+      if (frame.type === 'out') write(frame.text || '');
+      else if (frame.type === 'error') write('\r\n\x1b[31m' + (frame.message || 'Error') + '\x1b[0m\r\n');
+      else if (frame.type === 'ended') $('ssh-state').textContent = 'Session ended';
+    };
+  }
+  function resize() {
+    const width = Math.max(40, Math.floor(term.clientWidth / 8.4));
+    const height = Math.max(12, Math.floor(term.clientHeight / 16));
+    if (width !== cols || height !== rows) { cols = width; rows = height; reset(); }
+    send({ type: 'resize', rows: rows, cols: cols });
+  }
+  input.addEventListener('keydown', (event) => {
+    let data = null;
+    if (event.ctrlKey && !event.altKey && !event.metaKey) {
+      const key = event.key.toLowerCase();
+      if (key === 'c') data = '\x03';
+      else if (key === 'd') data = '\x04';
+      else if (key === 'a') data = '\x01';
+      else if (key === 'e') data = '\x05';
+      else if (key === 'z') data = '\x1a';
+      else if (key === 'v') {
+        event.preventDefault();
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then(text => send({ type: 'input', text: text }))
+            .catch(() => write('\r\n\x1b[31mClipboard blocked — use the Paste button.\x1b[0m\r\n'));
+        }
+        return;
+      } else if (key === 'l') data = '\x0c';
+    } else if (event.key === 'Tab') data = '\t';
+    else if (event.key === 'Enter') data = '\r';
+    else if (event.key === 'Backspace') data = '\x7f';
+    else if (event.key === 'Delete') data = '\x1b[3~';
+    else if (event.key === 'ArrowUp') data = '\x1b[A';
+    else if (event.key === 'ArrowDown') data = '\x1b[B';
+    else if (event.key === 'ArrowRight') data = '\x1b[C';
+    else if (event.key === 'ArrowLeft') data = '\x1b[D';
+    else if (event.key === 'Home') data = '\x1b[H';
+    else if (event.key === 'End') data = '\x1b[F';
+    else if (event.key === 'PageUp') data = '\x1b[5~';
+    else if (event.key === 'PageDown') data = '\x1b[6~';
+    else if (event.key.length === 1 && !event.metaKey && !event.altKey) data = event.key;
+    if (data !== null) { event.preventDefault(); send({ type: 'input', text: data }); }
+  });
+  input.addEventListener('paste', (event) => {
+    event.preventDefault();
+    const text = event.clipboardData ? event.clipboardData.getData('text') : '';
+    if (text) send({ type: 'input', text: text });
+  });
+  term.addEventListener('click', () => { input.focus(); selection = window.getSelection().toString(); });
+  let selection = '';
+  $('ssh-copy').addEventListener('click', async () => {
+    const text = selection || window.getSelection().toString() || term.textContent;
+    try { await navigator.clipboard.writeText(text); } catch (e) { /* selection remains */ }
+  });
+  $('ssh-paste').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) send({ type: 'input', text: text });
+    } catch (e) { write('\r\n\x1b[31mClipboard blocked by the browser.\x1b[0m\r\n'); }
+  });
+  $('ssh-reset').addEventListener('click', () => {
+    if (confirm('Reset the local terminal view? The SSH session keeps running.')) reset();
+  });
+  $('ssh-kill').addEventListener('click', async () => {
+    if (!confirm('End this SSH session?')) return;
+    const response = await fetch('/api/ssh', { method: 'POST',
+      body: new URLSearchParams({ action: 'kill', sid: sid }) });
+    const result = await response.json();
+    if (window.zbcToast) window.zbcToast(result.message || 'Session ended', !result.ok);
+  });
+  window.addEventListener('resize', resize);
+  reset(); connect(); input.focus();
+})();
+"""
+
+
+def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
+    name = _field(query, "connection")
+    connection = _connection(name)
+    label = _e(name or "unattached shell")
+    markup = f"""
+<div class="flex flex-col gap-2 h-[calc(100vh-9rem)] min-h-[400px]">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <h1 class="text-xl font-semibold">SSH Terminal — {label}</h1>
+    <div class="flex items-center gap-2">
+      <span class="badge badge-outline" id="ssh-state">Connecting…</span>
+      <span class="text-xs opacity-60">Session <span id="ssh-session-id" class="font-mono"></span></span>
+      <button class="btn btn-xs" type="button" id="ssh-copy">Copy</button>
+      <button class="btn btn-xs" type="button" id="ssh-paste">Paste</button>
+      <button class="btn btn-xs" type="button" id="ssh-reset">Reset view</button>
+      <button class="btn btn-xs btn-error" type="button" id="ssh-kill">End session</button>
+    </div>
+  </div>
+  <div class="flex-1 min-h-0 bg-neutral-950 text-neutral-100 rounded p-2 overflow-auto font-mono text-sm ssh-term"
+       id="ssh-screen" aria-label="SSH terminal output"></div>
+  <textarea id="ssh-input" class="ssh-input" aria-label="SSH keyboard input" autocomplete="off"
+            autocapitalize="off" spellcheck="false"></textarea>
+  <p class="text-xs opacity-60">Tab completion, Ctrl+C / Ctrl+D / Ctrl+A / Ctrl+V, arrow keys and paste are forwarded to the remote shell.
+    The session lives on the panel, so refreshing this tab or signing in again reattaches to it.</p>
+</div>
+<style>
+.ssh-term {{ line-height: 1.15; white-space: pre; }}
+.ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
+.ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
+.ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}
+.ssh-term .t-cyan {{ color: #66d9e8; }} .ssh-term .t-white {{ color: #f8f9fa; }}
+.ssh-term .b-black {{ background: #555; }} .ssh-term .b-red {{ background: #a61b1b; }}
+.ssh-term .b-green {{ background: #2b8a3e; }} .ssh-term .b-yellow {{ background: #e67700; }}
+.ssh-term .b-blue {{ background: #1c7ed6; }} .ssh-term .b-magenta {{ background: #862e9c; }}
+.ssh-term .b-cyan {{ background: #0c8599; }} .ssh-term .b-white {{ background: #f8f9fa; color: #000; }}
+.ssh-term .t-bold {{ font-weight: 700; }} .ssh-term .t-underline {{ text-decoration: underline; }}
+.ssh-input {{ position: absolute; opacity: 0; width: 1px; height: 1px; left: -9999px; }}
+</style>
+<script>
+{TERMINAL_JS}
+</script>
+"""
+    return {"{{TERMINAL}}": markup}
+
+
+def api_ssh(query: dict[str, list[str]] | None) -> dict[str, Any]:
+    action = _field(query, "action")
+    if action == "list":
+        return {"ok": True, "connections": [
+            {k: v for k, v in item.items() if k not in {"password", "key"}}
+            for item in core.load_connections()
+        ]}
+    if action == "get":
+        item = _connection(_field(query, "name"))
+        if item is None:
+            return {"ok": False, "message": "Connection not found."}
+        return {"ok": True, "connection": item}
+    if action == "save":
+        item, error = core.validate_connection(dict(query or {}))
+        if error or item is None:
+            return {"ok": False, "message": error}
+        entries = [entry for entry in core.load_connections() if entry["name"] != item["name"]]
+        if len(entries) >= core.MAX_ENTRIES:
+            return {"ok": False, "message": "Connection limit reached."}
+        entries.append(item)
+        entries.sort(key=lambda entry: entry["name"].lower())
+        core.save_connections(entries)
+        return {"ok": True, "message": f"Saved connection {item['name']}."}
+    if action == "delete":
+        name = _field(query, "name")
+        entries = core.load_connections()
+        kept = [entry for entry in entries if entry["name"] != name]
+        if len(kept) == len(entries):
+            return {"ok": False, "message": "Connection not found."}
+        core.save_connections(kept)
+        return {"ok": True, "message": f"Deleted connection {name}."}
+    if action == "kill":
+        sid = _field(query, "sid")
+        ended = core.close_session(sid)
+        return {"ok": ended,
+                "message": "Session ended." if ended else "Session not found."}
+    return {"ok": False, "message": "Unknown action."}
+
+
+def api_ssh_credentials(query: dict[str, list[str]] | None) -> dict[str, Any]:
+    choices = core.credential_choices()
+    return {"ok": True, "available": bool(choices), "credentials": choices}
+
+
+async def ws_handler(request: Any, ws: Any, path: str) -> None:
+    """Core WebSocket bridge: one ssh process per session id, many tabs."""
+    sid = str(request.args.get("sid", [""])[0] if hasattr(request.args, "get") else "")
+    name = str(request.args.get("connection", [""])[0] if hasattr(request.args, "get") else "")
+    connection = _connection(name)
+    if connection is None:
+        await ws.send(json.dumps({"type": "error", "message": "Select a saved connection first."}))
+        return
+    session, error = await asyncio.to_thread(core.open_session, sid, connection)
+    if session is None:
+        await ws.send(json.dumps({"type": "error", "message": error}))
+        return
+    cursor = 0
+    try:
+        await ws.send(json.dumps({"type": "ready", "name": connection["name"]}))
+        while True:
+            chunk, alive = await asyncio.to_thread(session.snapshot, cursor)
+            cursor += len(chunk)
+            if chunk:
+                text = chunk.decode("utf-8", "replace")
+                await ws.send(json.dumps({"type": "out", "text": text}))
+                if not session.password_sent:
+                    await asyncio.to_thread(session.maybe_answer_prompt, text)
+            if not alive:
+                await ws.send(json.dumps({"type": "ended"}))
+                break
+            try:
+                message = await asyncio.wait_for(ws.recv(), timeout=0.1)
+            except asyncio.TimeoutError:
+                continue
+            if message is None:
+                break
+            if isinstance(message, bytes):
+                message = message.decode("utf-8", "replace")
+            try:
+                frame = json.loads(message)
+            except (TypeError, ValueError):
+                continue
+            kind = str(frame.get("type") or "")
+            if kind == "input":
+                text = str(frame.get("text") or "")[:8000]
+                await asyncio.to_thread(session.write, text.encode("utf-8", "replace"))
+            elif kind == "resize":
+                try:
+                    rows, cols = int(frame.get("rows", 24)), int(frame.get("cols", 80))
+                except (TypeError, ValueError):
+                    continue
+                await asyncio.to_thread(session.resize, rows, cols)
+    except Exception:
+        # Browser disconnects are normal; the SSH process intentionally survives.
+        return
