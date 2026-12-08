@@ -465,6 +465,12 @@ TERMINAL_JS = r"""
   function render() {
     // Coalesce bursts of output into one paint per animation frame.
     if (!renderQueued) { renderQueued = true; requestAnimationFrame(renderNow); }
+    updateCursor();
+  }
+  function updateCursor() {
+    const el = $('ssh-cursor');
+    if (el) el.textContent = 'Ln ' + (cursorRow + 1 + historyText.length) +
+      ', Col ' + (cursorCol + 1);
   }
   document.addEventListener('selectionchange', () => {
     if (deferredRender && !window.getSelection().toString()) {
@@ -624,6 +630,7 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     <h1 class="text-xl font-semibold" id="ssh-title">SSH Terminal — {label}</h1>
     <div class="flex items-center gap-2">
       <span class="badge badge-outline" id="ssh-state">Connecting…</span>
+      <span class="text-xs opacity-60" id="ssh-cursor" title="Cursor row:column">Ln 1, Col 1</span>
       <span class="text-xs opacity-60">Session <span id="ssh-session-id" class="font-mono"></span></span>
       <button class="btn btn-xs" type="button" id="ssh-copy">Copy</button>
       <button class="btn btn-xs" type="button" id="ssh-paste">Paste</button>
