@@ -63,5 +63,55 @@ class BridgePayloadTests(unittest.TestCase):
                 sys.modules.pop("zbc_ssh_pages", None)
 
 
+class WebSocketArgTests(unittest.TestCase):
+    def test_ws_handler_reads_full_connection_name(self) -> None:
+        import asyncio
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ZBCP_DATA_DIR")
+            os.environ["ZBCP_DATA_DIR"] = tmp
+            try:
+                spec = importlib.util.spec_from_file_location("zbc_ssh_pages_ws", PLUGIN / "pages.py")
+                assert spec and spec.loader
+                pages = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pages)
+                pages.api_ssh({
+                    "action": ["save"], "name": ["bm_zerrtika_ee_cult"],
+                    "host": ["100.100.10.3"], "port": ["22"], "username": ["root"],
+                })
+                # Stop before spawning ssh; a resolved connection reaches this
+                # sentinel, an unresolved one reports "Select a saved connection first."
+                pages.core.open_session = lambda sid, connection: (None, "REACHED")
+                name = "bm_zerrtika_ee_cult"
+                sid = "sabcdefgh123456"
+
+                class Args:
+                    def get(self, key: str, default: str = "") -> str:
+                        return {"connection": name, "sid": sid}.get(key, default)
+
+                class Request:
+                    args = Args()
+
+                class FakeWS:
+                    def __init__(self) -> None:
+                        self.messages: list[str] = []
+
+                    async def send(self, text: str) -> None:
+                        self.messages.append(text)
+
+                ws = FakeWS()
+                asyncio.run(pages.ws_handler(Request(), ws, "terminal"))
+                first = json.loads(ws.messages[0])
+                self.assertEqual(first["message"], "REACHED")
+                self.assertNotEqual(first["message"], "Select a saved connection first.")
+            finally:
+                if old is None:
+                    os.environ.pop("ZBCP_DATA_DIR", None)
+                else:
+                    os.environ["ZBCP_DATA_DIR"] = old
+                sys.modules.pop("zbc_ssh_pages_ws", None)
+
+
 if __name__ == "__main__":
     unittest.main()

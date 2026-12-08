@@ -471,8 +471,12 @@ def api_ssh_credentials(query: dict[str, list[str]] | None) -> dict[str, Any]:
 
 async def ws_handler(request: Any, ws: Any, path: str) -> None:
     """Core WebSocket bridge: one ssh process per session id, many tabs."""
-    sid = str(request.args.get("sid", [""])[0] if hasattr(request.args, "get") else "")
-    name = str(request.args.get("connection", [""])[0] if hasattr(request.args, "get") else "")
+    # Sanic's RequestParameters.get() already returns the first value as a
+    # string. Indexing it with [0] takes only its first character, which made
+    # every named connection (and every session id) look invalid.
+    get_arg = getattr(request.args, "get", None)
+    sid = str(get_arg("sid", "") if callable(get_arg) else "")
+    name = str(get_arg("connection", "") if callable(get_arg) else "")
     connection = _connection(name)
     if connection is None:
         await ws.send(json.dumps({"type": "error", "message": "Select a saved connection first."}))
