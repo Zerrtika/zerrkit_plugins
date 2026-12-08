@@ -168,17 +168,23 @@ TERMINAL_JS = r"""
 (function () {
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  const connection = params.get('connection') || '';
-  let sid = localStorage.getItem('zbc_ssh_session');
-  if (!sid || !/^[A-Za-z0-9_-]{8,80}$/.test(sid)) {
-    sid = 's' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-    localStorage.setItem('zbc_ssh_session', sid);
-  }
-  $('ssh-session-id').textContent = sid.slice(0, 12);
+  const SESSIONS_KEY = 'zbc_ssh_sessions';
+  const validSid = (s) => /^[A-Za-z0-9_-]{8,80}$/.test(s || '');
+  const newSid = () => 's' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  let sessions = [];
+  try { sessions = JSON.parse(localStorage.getItem(SESSIONS_KEY) || '[]'); } catch (e) { sessions = []; }
+  if (!Array.isArray(sessions)) sessions = [];
+  sessions = sessions.filter((s) => s && validSid(s.sid) && s.name);
+  let connection = params.get('connection') || '';
+  let sid = params.get('sid') || localStorage.getItem('zbc_ssh_session') || '';
+  if (!validSid(sid)) sid = '';
+  if (sid && connection && !sessions.some((s) => s.sid === sid)) sessions.push({ sid, name: connection });
+  if (!sid && sessions.length) { sid = sessions[sessions.length - 1].sid; connection = sessions[sessions.length - 1].name; }
+  const saveSessions = () => localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+  saveSessions();
   const term = $('ssh-screen');
   const input = $('ssh-input');
-  // Use the space actually left by the drawer (288px when open, 56px closed)
-  // instead of 100vw, which puts the terminal behind the sidebar.
+  // A 75% container centred in the space the drawer leaves available.
   function fitTerminal() {
     const page = $('ssh-terminal-page');
     const main = document.querySelector('main');
@@ -187,14 +193,67 @@ TERMINAL_JS = r"""
     if (!page || !main || !content) return;
     const sideVisible = side && getComputedStyle(side).visibility !== 'hidden';
     const sideW = sideVisible ? side.getBoundingClientRect().width : 0;
-    const left = Math.max(content.getBoundingClientRect().left, sideW) + 8;
-    const right = content.getBoundingClientRect().right - 8;
-    page.style.width = Math.max(320, right - left) + 'px';
-    page.style.marginLeft = Math.round(left - (main.getBoundingClientRect().left + 16)) + 'px';
+    const left = Math.max(content.getBoundingClientRect().left, sideW) + 16;
+    const right = content.getBoundingClientRect().right - 16;
+    const width = Math.max(320, Math.round((right - left) * 0.75));
+    page.style.width = width + 'px';
+    page.style.marginLeft = Math.round(left + (right - left - width) / 2 - (main.getBoundingClientRect().left + 16)) + 'px';
   }
   fitTerminal();
   addEventListener('resize', fitTerminal);
   document.getElementById('app-drawer')?.addEventListener('change', () => setTimeout(fitTerminal, 10));
+  function renderTabs() {
+    const box = $('ssh-tabs');
+    box.textContent = '';
+    sessions.forEach((s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-xs' + (s.sid === sid ? ' btn-active' : '');
+      b.textContent = (s.name || 'session') + ' · ' + s.sid.slice(0, 6);
+      b.addEventListener('click', () => switchSession(s.sid));
+      box.appendChild(b);
+    });
+    $('ssh-title').textContent = 'SSH Terminal — ' + (connection || 'no session');
+    $('ssh-session-id').textContent = sid ? sid.slice(0, 12) : '—';
+  }
+  function switchSession(target) {
+    const item = sessions.find((s) => s.sid === target);
+    if (!item) return;
+    sid = item.sid;
+    connection = item.name;
+    localStorage.setItem('zbc_ssh_session', sid);
+    history.replaceState(null, '', '/ssh/terminal?sid=' + encodeURIComponent(sid) +
+      '&connection=' + encodeURIComponent(connection));
+    renderTabs();
+    reset();
+    if (socket) { socket.onclose = null; socket.close(); }
+    connect();
+    input.focus();
+  }
+  async function loadConnections() {
+    const select = $('ssh-connection');
+    try {
+      const response = await fetch('/api/ssh', { method: 'POST',
+        body: new URLSearchParams({ action: 'list' }) });
+      const data = await response.json();
+      (data.connections || []).forEach((item) => {
+        const option = document.createElement('option');
+        option.value = item.name;
+        option.textContent = item.name;
+        select.appendChild(option);
+      });
+    } catch (e) { /* the terminal still works for existing sessions */ }
+    if (connection) select.value = connection;
+  }
+  $('ssh-new').addEventListener('click', () => {
+    const name = $('ssh-connection').value;
+    if (!name) { write('\r\n\x1b[31mSelect a saved connection first.\x1b[0m\r\n'); return; }
+    const next = newSid();
+    sessions.push({ sid: next, name });
+    saveSessions();
+    renderTabs();
+    switchSession(next);
+  });
   let cols = 100, rows = 26;
   let screen = [], cursorRow = 0, cursorCol = 0;
   let fg = '', bg = '', bold = false, underline = false;
@@ -317,6 +376,11 @@ TERMINAL_JS = r"""
   }
   let socket = null;
   function connect() {
+    if (!sid || !connection) {
+      $('ssh-state').textContent = 'No session';
+      write('\r\n\x1b[33mSelect a connection and press New session.\x1b[0m\r\n');
+      return;
+    }
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(scheme + '//' + location.host +
       '/ws/plugin/ssh_toolkit/terminal?sid=' + encodeURIComponent(sid) +
@@ -394,14 +458,32 @@ TERMINAL_JS = r"""
     if (confirm('Reset the local terminal view? The SSH session keeps running.')) reset();
   });
   $('ssh-kill').addEventListener('click', async () => {
-    if (!confirm('End this SSH session?')) return;
-    const response = await fetch('/api/ssh', { method: 'POST',
-      body: new URLSearchParams({ action: 'kill', sid: sid }) });
-    const result = await response.json();
-    if (window.zbcToast) window.zbcToast(result.message || 'Session ended', !result.ok);
+    if (!sid || !confirm('End this SSH session?')) return;
+    const ended = sid;
+    try {
+      const response = await fetch('/api/ssh', { method: 'POST',
+        body: new URLSearchParams({ action: 'kill', sid: ended }) });
+      const result = await response.json();
+      if (window.zbcToast) window.zbcToast(result.message || 'Session ended', !result.ok);
+    } catch (e) { /* the local session list is still cleared below */ }
+    sessions = sessions.filter((s) => s.sid !== ended);
+    saveSessions();
+    const next = sessions[sessions.length - 1];
+    if (socket) { socket.onclose = null; socket.close(); }
+    if (next) switchSession(next.sid);
+    else {
+      sid = ''; connection = '';
+      localStorage.setItem('zbc_ssh_session', '');
+      history.replaceState(null, '', '/ssh/terminal');
+      renderTabs(); reset(); $('ssh-state').textContent = 'No session';
+    }
   });
   window.addEventListener('resize', resize);
-  reset(); connect(); input.focus();
+  renderTabs();
+  loadConnections();
+  reset();
+  if (sid && connection) connect(); else $('ssh-state').textContent = 'No session';
+  input.focus();
 })();
 """
 
@@ -411,9 +493,9 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     connection = _connection(name)
     label = _e(name or "unattached shell")
     markup = f"""
-<div id="ssh-terminal-page" class="flex flex-col gap-2 h-[calc(100vh-14rem)] min-h-[320px]">
+<div id="ssh-terminal-page" class="mx-auto flex flex-col gap-2" style="height:75vh;min-height:320px">
   <div class="flex items-center justify-between flex-wrap gap-2">
-    <h1 class="text-xl font-semibold">SSH Terminal — {label}</h1>
+    <h1 class="text-xl font-semibold" id="ssh-title">SSH Terminal — {label}</h1>
     <div class="flex items-center gap-2">
       <span class="badge badge-outline" id="ssh-state">Connecting…</span>
       <span class="text-xs opacity-60">Session <span id="ssh-session-id" class="font-mono"></span></span>
@@ -422,6 +504,11 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
       <button class="btn btn-xs" type="button" id="ssh-reset">Reset view</button>
       <button class="btn btn-xs btn-error" type="button" id="ssh-kill">End session</button>
     </div>
+  </div>
+  <div class="flex flex-wrap items-center gap-1" id="ssh-tabs"></div>
+  <div class="flex flex-wrap items-center gap-2">
+    <select class="select select-bordered select-xs" id="ssh-connection" aria-label="Connection for a new session"></select>
+    <button class="btn btn-xs btn-primary" type="button" id="ssh-new">New session</button>
   </div>
   <div class="flex-1 min-h-0 bg-neutral-950 text-neutral-100 rounded p-2 overflow-y-auto overflow-x-hidden font-mono text-sm ssh-term"
        id="ssh-screen" aria-label="SSH terminal output"></div>
