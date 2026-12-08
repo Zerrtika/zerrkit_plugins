@@ -113,5 +113,82 @@ class WebSocketArgTests(unittest.TestCase):
                 sys.modules.pop("zbc_ssh_pages_ws", None)
 
 
+class WebSocketRecvTests(unittest.TestCase):
+    def test_recv_is_not_cancelled_each_poll(self) -> None:
+        """Sanic closes the socket if recv() is cancelled and restarted."""
+        import asyncio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ZBCP_DATA_DIR")
+            os.environ["ZBCP_DATA_DIR"] = tmp
+            try:
+                spec = importlib.util.spec_from_file_location("zbc_ssh_pages_recv", PLUGIN / "pages.py")
+                assert spec and spec.loader
+                pages = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pages)
+                pages.api_ssh({
+                    "action": ["save"], "name": ["bm_zerrtika_ee_cult"],
+                    "host": ["100.100.10.3"], "port": ["22"], "username": ["root"],
+                })
+
+                class Session:
+                    password_sent = True
+
+                    def snapshot(self, cursor):
+                        return b"", True
+
+                    def write(self, data):
+                        pass
+
+                    def resize(self, rows, cols):
+                        pass
+
+                pages.core.open_session = lambda sid, connection: (Session(), "")
+
+                class Args:
+                    def get(self, key, default=""):
+                        return {
+                            "connection": "bm_zerrtika_ee_cult",
+                            "sid": "sabcdefgh123456",
+                        }.get(key, default)
+
+                class Request:
+                    args = Args()
+
+                class WS:
+                    def __init__(self):
+                        self.recv_cancelled = 0
+
+                    async def send(self, text):
+                        pass
+
+                    async def recv(self):
+                        try:
+                            await asyncio.sleep(3600)
+                        except asyncio.CancelledError:
+                            self.recv_cancelled += 1
+                            raise
+
+                async def run():
+                    ws = WS()
+                    task = asyncio.ensure_future(pages.ws_handler(Request(), ws, "terminal"))
+                    await asyncio.sleep(0.35)  # several 0.1s poll ticks
+                    observed = ws.recv_cancelled
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    return observed
+
+                self.assertEqual(asyncio.run(run()), 0)
+            finally:
+                if old is None:
+                    os.environ.pop("ZBCP_DATA_DIR", None)
+                else:
+                    os.environ["ZBCP_DATA_DIR"] = old
+                sys.modules.pop("zbc_ssh_pages_recv", None)
+
+
 if __name__ == "__main__":
     unittest.main()

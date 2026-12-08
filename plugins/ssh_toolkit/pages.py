@@ -486,6 +486,12 @@ async def ws_handler(request: Any, ws: Any, path: str) -> None:
         await ws.send(json.dumps({"type": "error", "message": error}))
         return
     cursor = 0
+    # Sanic's WebSocket recv() cannot be cancelled and restarted: wait_for()
+    # leaves an async get in progress, so the next recv() raises
+    # "Called get() on Websocket frame assembler while asynchronous get is
+    # already in progress" and the socket closes ~0.1s after connecting. Keep
+    # one long-lived recv task and only cancel a short sleep each tick.
+    recv_task = asyncio.ensure_future(ws.recv())
     try:
         await ws.send(json.dumps({"type": "ready", "name": connection["name"]}))
         while True:
@@ -499,10 +505,15 @@ async def ws_handler(request: Any, ws: Any, path: str) -> None:
             if not alive:
                 await ws.send(json.dumps({"type": "ended"}))
                 break
-            try:
-                message = await asyncio.wait_for(ws.recv(), timeout=0.1)
-            except asyncio.TimeoutError:
+            tick = asyncio.ensure_future(asyncio.sleep(0.1))
+            done, _ = await asyncio.wait(
+                {recv_task, tick}, return_when=asyncio.FIRST_COMPLETED
+            )
+            tick.cancel()
+            if recv_task not in done:
                 continue
+            message = recv_task.result()
+            recv_task = asyncio.ensure_future(ws.recv())
             if message is None:
                 break
             if isinstance(message, bytes):
@@ -524,3 +535,6 @@ async def ws_handler(request: Any, ws: Any, path: str) -> None:
     except Exception:
         # Browser disconnects are normal; the SSH process intentionally survives.
         return
+    finally:
+        if not recv_task.done():
+            recv_task.cancel()
