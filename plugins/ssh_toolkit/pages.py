@@ -177,6 +177,24 @@ TERMINAL_JS = r"""
   $('ssh-session-id').textContent = sid.slice(0, 12);
   const term = $('ssh-screen');
   const input = $('ssh-input');
+  // Use the space actually left by the drawer (288px when open, 56px closed)
+  // instead of 100vw, which puts the terminal behind the sidebar.
+  function fitTerminal() {
+    const page = $('ssh-terminal-page');
+    const main = document.querySelector('main');
+    const side = document.querySelector('.drawer-side > div');
+    const content = document.querySelector('.drawer-content');
+    if (!page || !main || !content) return;
+    const sideVisible = side && getComputedStyle(side).visibility !== 'hidden';
+    const sideW = sideVisible ? side.getBoundingClientRect().width : 0;
+    const left = Math.max(content.getBoundingClientRect().left, sideW) + 8;
+    const right = content.getBoundingClientRect().right - 8;
+    page.style.width = Math.max(320, right - left) + 'px';
+    page.style.marginLeft = Math.round(left - (main.getBoundingClientRect().left + 16)) + 'px';
+  }
+  fitTerminal();
+  addEventListener('resize', fitTerminal);
+  document.getElementById('app-drawer')?.addEventListener('change', () => setTimeout(fitTerminal, 10));
   let cols = 100, rows = 26;
   let screen = [], cursorRow = 0, cursorCol = 0;
   let fg = '', bg = '', bold = false, underline = false;
@@ -413,10 +431,7 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     The session lives on the panel, so refreshing this tab or signing in again reattaches to it.</p>
 </div>
 <style>
-/* The core page shell caps content at max-w-5xl; a terminal needs the full
-   width of the drawer content, so break out of that centered column. */
-#ssh-terminal-page {{ width: calc(100vw - 5rem); margin-left: calc(50% - (100vw - 5rem) / 2); }}
-@media (max-width: 1023px) {{ #ssh-terminal-page {{ width: 100%; margin-left: 0; }} }}
+/* fitTerminal() sets the width/offset from the drawer's available space. */
 .ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden; }}
 .ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; }}
 .ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
