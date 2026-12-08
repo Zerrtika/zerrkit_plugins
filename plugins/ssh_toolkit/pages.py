@@ -315,22 +315,54 @@ TERMINAL_JS = r"""
       for (let c = from; c < to; c++) screen[cursorRow][c] = cell();
     }
   }
+  let pending = '';
+  // Shells such as fish ask the terminal for its identity (DA/DSR/XTGETTCAP)
+  // and wait up to 10s for a reply. Reply with a minimal xterm-like answer so
+  // the query never leaks onto the screen and no compatibility warning shows.
+  function answerQuery(seq, final) {
+    if (final === 'n') return '\x1b[' + (cursorRow + 1) + ';' + (cursorCol + 1) + 'R';
+    if (final === 'c') return '\x1b[?62;1;2;6;9;15;22c';
+    if (final === 'q') return '\x1b[>1;10;0q';
+    return '';
+  }
+  function answerString(seq, kind) {
+    if (kind === 'P' && seq.startsWith('+q')) {
+      // XTGETTCAP: "+q<hex>+q<hex>". Answer every capability with an empty
+      // value, which is enough to end the query.
+      const caps = seq.slice(2).split('+q').filter(Boolean);
+      return '\x1bP' + caps.map((c) => '+r' + c + '=').join('') + '\x1b\\';
+    }
+    if (kind === ']' && /^1337;/.test(seq)) return '\x1b\\';
+    return '';
+  }
   function write(text) {
+    let s = pending + text;
+    pending = '';
     let i = 0;
-    while (i < text.length) {
-      const ch = text[i];
+    while (i < s.length) {
+      const ch = s[i];
       if (ch === '\x1b') {
-        const next = text[i + 1];
+        const next = s[i + 1];
+        if (next === undefined) { pending = s.slice(i); break; }
         if (next === '[') {
           let j = i + 2;
-          while (j < text.length && !/[A-Za-z@~]/.test(text[j])) j++;
-          if (j < text.length) esc(text.slice(i, j + 1), text[j]);
+          while (j < s.length && !/[A-Za-z@~]/.test(s[j])) j++;
+          if (j >= s.length) { pending = s.slice(i); break; }
+          const seq = s.slice(i, j + 1), final = s[j];
+          const answer = answerQuery(seq, final);
+          if (answer) send({ type: 'input', text: answer });
+          else esc(seq, final);
           i = j + 1; continue;
         }
-        if (next === ']') {
+        if (next === ']' || next === 'P' || next === 'X' || next === '^' || next === '_') {
           let j = i + 2;
-          while (j < text.length && text[j] !== '\x07' && text[j] !== '\x1b') j++;
-          i = Math.min(text.length, j + 1); continue;
+          while (j < s.length && s[j] !== '\x07' &&
+                 !(s[j] === '\x1b' && s[j + 1] === '\\')) j++;
+          if (j >= s.length) { pending = s.slice(i); break; }
+          const seq = s.slice(i + 2, j);
+          const answer = answerString(seq, next);
+          if (answer) send({ type: 'input', text: answer });
+          i = j + (s[j] === '\x07' ? 1 : 2); continue;
         }
         i += 2; continue;
       }
@@ -367,10 +399,20 @@ TERMINAL_JS = r"""
     while (lines.length > 1 && !lines[lines.length - 1]) lines.pop();
     return lines.join('\n');
   }
+  let deferredRender = false;
   function render() {
+    // Replacing innerHTML drops the user's selection, so defer the repaint
+    // until they finish selecting and the selection is cleared.
+    if (window.getSelection().toString()) { deferredRender = true; return; }
     term.innerHTML = '<div class="ssh-lines">' + htmlOf() + '</div>';
     term.scrollTop = term.scrollHeight;
   }
+  document.addEventListener('selectionchange', () => {
+    if (deferredRender && !window.getSelection().toString()) {
+      deferredRender = false;
+      render();
+    }
+  });
   function send(obj) {
     if (socket && socket.readyState === 1) socket.send(JSON.stringify(obj));
   }
@@ -442,7 +484,14 @@ TERMINAL_JS = r"""
     const text = event.clipboardData ? event.clipboardData.getData('text') : '';
     if (text) send({ type: 'input', text: text });
   });
-  term.addEventListener('click', () => { input.focus(); selection = window.getSelection().toString(); });
+  term.addEventListener('mouseup', () => { selection = window.getSelection().toString(); });
+  // Keep typing available without stealing a text selection: focus the hidden
+  // input on the next keypress, in the capture phase so this same keydown still
+  // reaches the input's own handler.
+  document.addEventListener('keydown', (event) => {
+    if (document.activeElement !== input && !event.ctrlKey &&
+        !event.metaKey && !event.altKey) input.focus();
+  }, true);
   let selection = '';
   $('ssh-copy').addEventListener('click', async () => {
     const text = selection || window.getSelection().toString() || term.textContent;
@@ -520,7 +569,7 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
 <style>
 /* fitTerminal() sets the width/offset from the drawer's available space. */
 .ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden; }}
-.ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; }}
+.ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; user-select: text; }}
 .ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
 .ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
 .ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}
