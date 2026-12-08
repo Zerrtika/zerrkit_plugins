@@ -239,6 +239,47 @@ def _script(area: str) -> str:
 """.replace("__AREA__", area)
 
 
+_NODE_CONTAINER_SCRIPT = r"""
+<script>
+(function () {
+  function value(id) {
+    var element = document.getElementById(id);
+    return element ? element.value.trim() : '';
+  }
+  function send(action) {
+    var body = new URLSearchParams({
+      action: action,
+      node: value('compose-node'),
+      name: value('node-container-name'),
+      image: value('node-container-image'),
+      ports: value('node-container-ports'),
+      env_text: value('node-container-env')
+    });
+    fetch('/api/docker/compose', { method: 'POST', body: body })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (window.zbcToast) window.zbcToast(data.message || '', !!data.ok);
+        var output = document.getElementById('node-container-output');
+        if (output && action === 'node_container_logs') {
+          output.textContent = data.text || '';
+          output.classList.remove('hidden');
+        }
+      })
+      .catch(function () { if (window.zbcToast) window.zbcToast('Request failed', false); });
+  }
+  var deploy = document.getElementById('node-container-deploy');
+  var logs = document.getElementById('node-container-logs');
+  var remove = document.getElementById('node-container-remove');
+  if (deploy) deploy.addEventListener('click', function () { send('node_container_deploy'); });
+  if (logs) logs.addEventListener('click', function () { send('node_container_logs'); });
+  if (remove) remove.addEventListener('click', function () {
+    if (window.confirm('Remove this container on the node?')) send('node_container_remove');
+  });
+})();
+</script>
+"""
+
+
 _COMPOSE_EDITOR_SCRIPT = r"""
 <style>
   #compose-input.editor-active {
@@ -1010,12 +1051,42 @@ def render_compose(query: dict[str, list[str]] | None = None) -> dict[str, str]:
         parts.append(
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-2">'
             '<h3 class="card-title text-base">Remote Docker node</h3>'
-            '<p class="text-xs text-base-content/60">Choose a registered Docker node to '
-            'deploy these projects to. The Up/Restart/Stop/Down buttons keep using this host.</p>'
+            '<p class="text-xs text-base-content/60">Choose a registered Docker node. '
+            'Deploy a single container below (the default), or use the Compose buttons '
+            'on each project for advanced multi-service stacks. Local buttons stay local.</p>'
             '<label class="form-control max-w-xs"><span class="label-text">Deploy to Docker node</span>'
             '<select id="compose-node" class="select select-bordered select-sm w-full">'
             + _node_options() + '</select></label></div></section>'
         )
+
+        parts.append(
+            '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-2">'
+            '<h3 class="card-title text-base">Single container on node</h3>'
+            '<div class="grid gap-2 md:grid-cols-2">'
+            '<label class="form-control"><span class="label-text">Container name</span>'
+            '<input id="node-container-name" class="input input-bordered input-sm" '
+            'placeholder="my-app" maxlength="64"></label>'
+            '<label class="form-control"><span class="label-text">Image</span>'
+            '<input id="node-container-image" class="input input-bordered input-sm" '
+            'placeholder="nginx:latest"></label>'
+            '<label class="form-control md:col-span-2"><span class="label-text">Ports (host:container, comma separated)</span>'
+            '<input id="node-container-ports" class="input input-bordered input-sm" '
+            'placeholder="8080:80, 8443:443"></label>'
+            '<label class="form-control md:col-span-2"><span class="label-text">Environment (KEY=value per line)</span>'
+            '<textarea id="node-container-env" class="textarea textarea-bordered textarea-sm" '
+            'rows="3" placeholder="TZ=Europe/Berlin"></textarea></label></div>'
+            '<div class="card-actions flex-wrap">'
+            '<button type="button" class="btn btn-xs btn-primary" id="node-container-deploy">'
+            'Deploy container to node</button>'
+            '<button type="button" class="btn btn-xs" id="node-container-logs">'
+            'Logs on node</button>'
+            '<button type="button" class="btn btn-xs btn-error" id="node-container-remove">'
+            'Remove container on node</button></div>'
+            '<pre id="node-container-output" class="hidden mt-2 max-h-64 overflow-auto '
+            'rounded-box bg-base-200 p-2 font-mono text-xs"></pre>'
+            '</div></section>'
+        )
+        parts.append(_NODE_CONTAINER_SCRIPT)
 
         parts.append(
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-3">'
@@ -1048,9 +1119,9 @@ def render_compose(query: dict[str, list[str]] | None = None) -> dict[str, str]:
                     + _button("Stop", "stop", "btn-warning", project=item["name"])
                     + _button("Down", "down", "btn-error", project=item["name"],
                               confirm=f"Run compose down for {item['name']}?")
-                    + _button("Deploy to node", "node_up", "btn-info",
+                    + _button("Deploy Compose to node", "node_up", "btn-info",
                               project=item["name"], node_from="#compose-node")
-                    + _button("Down on node", "node_down", "btn-error",
+                    + _button("Down Compose on node", "node_down", "btn-error",
                               project=item["name"], node_from="#compose-node",
                               confirm=f"Run compose down on the node for {item['name']}?")
                     + f'<a class="btn btn-xs btn-ghost" href="/docker/compose?project={_e(item["name"])}">Edit files</a>'
@@ -1430,6 +1501,41 @@ def api_compose(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 return _ok("Loaded logs.", text=output)
             return _ok(f"Compose {action} completed for {directory.name}.")
 
+        if action in {"node_container_deploy", "node_container_remove", "node_container_logs"}:
+            node = _field(payload, "node")
+            if not node or node == "local" or core_nodes is None:
+                return _fail("Choose a registered Docker node.")
+            valid = {item["key"] for item in core_nodes.public_nodes()}
+            if node not in valid:
+                return _fail("Unknown or disabled Docker node.")
+            name = _field(payload, "name")
+            if action == "node_container_deploy":
+                ports = [
+                    part.strip() for part in _field(payload, "ports").split(",")
+                    if part.strip()
+                ]
+                env_vars: dict[str, str] = {}
+                for line in _field(payload, "env_text").splitlines():
+                    if "=" not in line:
+                        continue
+                    key, value = line.split("=", 1)
+                    if key.strip():
+                        env_vars[key.strip()] = value.strip()
+                result = core_nodes.container_action(
+                    node, "deploy", name, image=_field(payload, "image"),
+                    ports=ports, env_vars=env_vars,
+                )
+            else:
+                result = core_nodes.container_action(
+                    node, "logs" if action == "node_container_logs" else "remove", name
+                )
+            if not result.get("ok"):
+                return _fail(str(result.get("message") or "Action failed."))
+            if action == "node_container_logs":
+                return _ok(str(result.get("message") or "Loaded logs."),
+                           text=str(result.get("output") or ""))
+            return _ok(str(result.get("message") or "Action completed."))
+
         if action in {"node_up", "node_down"}:
             node = _field(payload, "node")
             if not node or node == "local" or core_nodes is None:
@@ -1449,7 +1555,7 @@ def api_compose(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
                 files[path.relative_to(directory).as_posix()] = path.read_text(
                     encoding="utf-8", errors="replace"
                 )
-            result = core_nodes.docker_action(
+            result = core_nodes.compose_action(
                 node, "up" if action == "node_up" else "down", directory.name,
                 compose=files.pop(compose.name, ""), env=files.pop(".env", ""),
                 files=files,

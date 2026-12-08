@@ -58,7 +58,7 @@ def _remote_one(node_key: str, action: str, proxy: str, data: dict[str, Any]) ->
     if proxy == "caddy" and changes["plugins"]:
         files["Dockerfile"] = core.caddyfile_from_plugins(changes["plugins"])
     docker_action = "down" if action in {"down", "stop_all"} else "up"
-    return core_nodes.docker_action(
+    return core_nodes.compose_action(
         node_key, docker_action, f"zbc-proxy-{proxy}",
         compose=core.compose_text(proxy, changes, glob, relative=True),
         env=core.env_text(changes), files=files,
@@ -821,7 +821,7 @@ def render_proxy(proxy: str, query: dict[str, list[str]] | None = None) -> dict[
         )
         default_node = str(glob.get("deploy_node", "local"))
         node_picker = (
-            '<label class="form-control"><span class="label-text">Deploy to Docker node</span>'
+            '<label class="form-control"><span class="label-text">Deploy Compose to Docker node</span>'
             '<select id="proxy-node" class="select select-bordered select-xs w-full">'
             + _node_options(default_node) + '</select></label>'
         )
@@ -1029,7 +1029,7 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
             "<thead><tr><th>Proxy</th><th>State</th><th>Config</th><th>Ports</th></tr></thead>"
             f'<tbody>{"".join(rows)}</tbody></table></div>'
             '<div class="flex flex-wrap items-end gap-2">'
-            '<label class="form-control"><span class="label-text">Deploy to Docker node</span>'
+            '<label class="form-control"><span class="label-text">Deploy Compose to Docker node</span>'
             '<select id="proxy-global-node" name="deploy_node" class="select select-bordered select-sm w-full">'
             + _node_options(str(glob.get("deploy_node", "local"))) + '</select></label>'
             '<button type="button" class="btn btn-sm btn-success" data-proxy-settings="deploy_all">'
