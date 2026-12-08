@@ -74,7 +74,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
 }
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "shell": "", "theme": "dark", "font_family": FONT_FAMILIES[0],
+    "theme": "dark", "font_family": FONT_FAMILIES[0],
     "font_size": 14, "background": "", "foreground": "", "cursor": "",
 }
 _LOCK = threading.RLock()
@@ -99,15 +99,6 @@ def validate_settings(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
     data = dict(DEFAULT_SETTINGS)
     if not raw:
         return data, ""
-    shell = _clean(raw.get("shell"), 80)
-    if shell:
-        try:
-            tokens = shlex.split(shell)
-        except ValueError:
-            return None, "Invalid shell command."
-        if not tokens or len(tokens) > 4 or any(not TOKEN_RE.fullmatch(t) for t in tokens):
-            return None, "Shell must be a simple command (letters, digits, '.', '-', '/')."
-        data["shell"] = " ".join(tokens)
     theme = _clean(raw.get("theme"), 20) or data["theme"]
     if theme not in THEMES:
         return None, "Unknown colour theme."
@@ -154,9 +145,18 @@ def save_settings(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, st
     return data, ""
 
 
-def shell_args() -> list[str]:
-    shell = load_settings()["shell"]
-    return shlex.split(shell) if shell else []
+def validate_shell(value: Any) -> tuple[str, str]:
+    """Validate a per-connection remote shell command; empty means login shell."""
+    shell = _clean(value, 80)
+    if not shell:
+        return "", ""
+    try:
+        tokens = shlex.split(shell)
+    except ValueError:
+        return "", "Invalid shell command."
+    if not tokens or len(tokens) > 4 or any(not TOKEN_RE.fullmatch(t) for t in tokens):
+        return "", "Shell must be a simple command (letters, digits, '.', '-', '/')."
+    return " ".join(tokens), ""
 
 
 def load_connections() -> list[dict[str, Any]]:
@@ -185,6 +185,7 @@ def load_connections() -> list[dict[str, Any]]:
             "username": _clean(item.get("username"), 120),
             "auth_source": _clean(item.get("auth_source"), 20) or "none",
             "credential": _clean(item.get("credential"), 80),
+            "shell": validate_shell(item.get("shell"))[0],
             "password": str(item.get("password") or "")[:20000],
             "key": str(item.get("key") or "")[:20000],
         })
@@ -223,6 +224,9 @@ def validate_connection(payload: dict[str, Any]) -> tuple[dict[str, Any] | None,
     if source not in {"none", "password", "key", "credential"}:
         return None, "Unknown authentication source."
     credential = _clean(payload.get("credential"), 80)
+    shell, shell_error = validate_shell(payload.get("shell"))
+    if shell_error:
+        return None, shell_error
     password = str(payload.get("password") or "")[:20000]
     key = str(payload.get("key") or "")[:20000]
     if source == "credential" and not credential:
@@ -233,7 +237,7 @@ def validate_connection(payload: dict[str, Any]) -> tuple[dict[str, Any] | None,
         return None, "Paste a private key (or use a credential)."
     return {
         "name": name, "host": host, "port": port, "username": username,
-        "auth_source": source, "credential": credential,
+        "auth_source": source, "credential": credential, "shell": shell,
         "password": password if source == "password" else "",
         "key": key if source == "key" else "",
     }, ""
@@ -456,8 +460,10 @@ def open_session(sid: str, connection: dict[str, Any]) -> tuple[Session | None, 
     if key_file:
         argv.extend(["-i", key_file, "-o", "IdentitiesOnly=yes"])
     argv.append(target)
-    # A configured default shell is a fixed remote command, never shell input.
-    argv.extend(shell_args())
+    # Per-connection shell is a fixed remote command, never shell input.
+    shell = validate_shell(connection.get("shell"))[0]
+    if shell:
+        argv.extend(shlex.split(shell))
     env = os.environ.copy()
     env.setdefault("TERM", "xterm-256color")
     env.setdefault("COLORTERM", "truecolor")

@@ -37,7 +37,7 @@ def _rows() -> str:
     if not entries:
         return '<p class="text-sm opacity-70">No connections saved yet.</p>'
     parts = ['<div class="overflow-x-auto"><table class="table table-sm w-full">',
-             '<thead><tr><th>Name</th><th>Host</th><th>User</th><th>Auth</th><th></th></tr></thead><tbody>']
+             '<thead><tr><th>Name</th><th>Host</th><th>User</th><th>Shell</th><th>Auth</th><th></th></tr></thead><tbody>']
     for item in entries:
         name = _e(item["name"])
         auth = _e(item["auth_source"])
@@ -47,7 +47,8 @@ def _rows() -> str:
             '<tr class="border-b border-base-300">'
             f'<td class="font-mono">{name}</td>'
             f'<td class="font-mono">{_e(item["host"])}:{item["port"]}</td>'
-            f'<td>{_e(item["username"]) or "—"}</td><td>{auth}</td>'
+            f'<td>{_e(item["username"]) or "—"}</td>'
+            f'<td class="font-mono">{_e(item.get("shell")) or "login"}</td><td>{auth}</td>'
             '<td class="flex flex-wrap gap-1">'
             f'<a class="btn btn-xs btn-primary" href="/ssh/terminal?connection={name}">Open</a>'
             f'<button class="btn btn-xs" data-ssh-edit="{name}">Edit</button>'
@@ -89,6 +90,13 @@ def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
         <input class="input input-bordered w-full" type="number" id="ssh-port" value="22" min="1" max="65535"></label>
       <label class="form-control"><span class="label-text">Username</span>
         <input class="input input-bordered w-full" id="ssh-user" placeholder="optional"></label>
+      <label class="form-control"><span class="label-text">Shell on this host (blank = login shell)</span>
+        <input class="input input-bordered w-full" id="ssh-shell" list="ssh-shell-presets"
+               placeholder="fish" maxlength="80">
+        <datalist id="ssh-shell-presets">
+          <option value="fish"></option><option value="bash -l"></option>
+          <option value="zsh -l"></option><option value="tmux new -A -s main"></option>
+        </datalist></label>
       <label class="form-control md:col-span-2"><span class="label-text">Auth source</span>
         <select class="select select-bordered w-full" id="ssh-source">
           <option value="none">None (agent / ssh config)</option>
@@ -129,7 +137,7 @@ def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
   $('ssh-source').addEventListener('change', syncRows);
   syncRows();
   function clearForm() {{
-    ['ssh-name','ssh-host','ssh-user','ssh-password','ssh-key'].forEach(id => $(id).value = '');
+    ['ssh-name','ssh-host','ssh-user','ssh-shell','ssh-password','ssh-key'].forEach(id => $(id).value = '');
     $('ssh-port').value = '22'; $('ssh-source').value = 'none'; $('ssh-credential').value = '';
     syncRows();
   }}
@@ -139,6 +147,7 @@ def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
     const result = await post({{
       action: 'save', name: $('ssh-name').value, host: $('ssh-host').value,
       port: $('ssh-port').value, username: $('ssh-user').value,
+      shell: $('ssh-shell').value,
       auth_source: $('ssh-source').value, credential: $('ssh-credential').value,
       password: $('ssh-password').value, key: $('ssh-key').value
     }});
@@ -157,6 +166,7 @@ def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
     const item = result.connection;
     $('ssh-name').value = item.name; $('ssh-host').value = item.host;
     $('ssh-port').value = item.port; $('ssh-user').value = item.username || '';
+    $('ssh-shell').value = item.shell || '';
     $('ssh-source').value = item.auth_source; $('ssh-credential').value = item.credential || '';
     $('ssh-password').value = item.password || ''; $('ssh-key').value = item.key || '';
     syncRows(); $('ssh-name').scrollIntoView({{ behavior: 'smooth' }});
@@ -760,7 +770,8 @@ def api_ssh_settings(query: dict[str, list[str]] | None) -> dict[str, Any]:
     action = _field(query, "action", "get")
     if action == "get":
         return {"ok": True, "settings": core.load_settings(), "themes": list(core.THEMES),
-                "fonts": list(core.FONT_FAMILIES)}
+                "fonts": list(core.FONT_FAMILIES),
+                "shells": ["fish", "bash -l", "zsh -l", "tmux new -A -s main"]}
     if action == "reset":
         data, error = core.save_settings(dict(core.DEFAULT_SETTINGS))
         return ({"ok": True, "settings": data, "message": "Settings reset."} if data
@@ -785,27 +796,12 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
         f'<option value="{_e(name)}"{" selected" if name == s["font_family"] else ""}>'
         f'{_e(name)}</option>' for name in core.FONT_FAMILIES
     )
-    shells = "".join(
-        f'<option value="{_e(value)}"{" selected" if s["shell"] == value else ""}>'
-        f'{_e(label)}</option>'
-        for value, label in (("", "Remote login shell (default)"), ("fish", "fish"),
-                             ("bash -l", "bash (login)"), ("zsh -l", "zsh (login)"),
-                             ("custom", "Custom command…"))
-    )
     markup = f"""
 <div class="space-y-6">
-  <div><h1 class="text-2xl font-semibold">SSH terminal settings</h1>
-    <p class="text-sm opacity-70">Defaults for new terminal sessions. Saved under
-    <code>runtime/plugin_data/ssh_toolkit/</code>.</p></div>
-  <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
-    <h2 class="card-title text-lg">Session</h2>
-    <label class="form-control"><span class="label-text">Default shell on the remote host</span>
-      <select class="select select-bordered w-full" id="ssh-set-shell">{shells}</select></label>
-    <label class="form-control hidden" id="ssh-custom-shell-row"><span class="label-text">Custom shell command</span>
-      <input class="input input-bordered w-full" id="ssh-set-shell-custom" value="{_e(s['shell'])}"
-             placeholder="fish" maxlength="80"></label>
-    <p class="text-xs opacity-60">The command is passed as a fixed argument to ssh, never through a shell.</p>
-  </div></section>
+  <div><h1 class="text-2xl font-semibold">SSH terminal theme</h1>
+    <p class="text-sm opacity-70">Appearance for all terminals, saved under
+    <code>runtime/plugin_data/ssh_toolkit/</code>. Set the remote shell per
+    connection on the Connections page.</p></div>
   <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
     <h2 class="card-title text-lg">Theme</h2>
     <div class="grid gap-3 md:grid-cols-2">
@@ -838,22 +834,13 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
     if (window.zbcToast) {{ window.zbcToast(message, bad ? 'error' : 'success'); return; }}
     alert(message);
   }};
-  const shell = $('ssh-set-shell');
-  function syncShell() {{
-    $('ssh-custom-shell-row').classList.toggle('hidden', shell.value !== 'custom');
-  }}
-  shell.addEventListener('change', syncShell);
-  syncShell();
   async function post(fields) {{
     const response = await fetch('/api/ssh/settings', {{ method: 'POST',
       body: new URLSearchParams(fields) }});
     return response.json();
   }}
-  function currentShell() {{
-    return shell.value === 'custom' ? $('ssh-set-shell-custom').value : shell.value;
-  }}
   $('ssh-set-save').addEventListener('click', async () => {{
-    const result = await post({{ action: 'save', shell: currentShell(),
+    const result = await post({{ action: 'save',
       theme: $('ssh-set-theme').value, font_family: $('ssh-set-font').value,
       font_size: $('ssh-set-size').value, background: $('ssh-set-bg').value,
       foreground: $('ssh-set-fg').value, cursor: $('ssh-set-cursor').value }});

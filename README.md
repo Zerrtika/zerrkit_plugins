@@ -31,7 +31,7 @@ Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
 | Database Toolkit | 0.0.1 | Windows, macOS, Linux |
 | Firewall Toolkit | 0.0.1 | Linux only |
 | Credentials Toolkit | 0.1.0 | Windows, macOS, Linux |
-| SSH Toolkit | 0.2.0 | Windows, macOS, Linux |
+| SSH Toolkit | 0.2.1 | Windows, macOS, Linux |
 | Win11GamingToolkit | 0.0.2 | Windows only |
 
 Versions come from `marketplace.json` and each `plugin.json`; check those files

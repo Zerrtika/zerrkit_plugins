@@ -289,7 +289,7 @@ class WebSocketPushTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_settings_validate_and_drive_shell(self) -> None:
+    def test_settings_theme_and_per_connection_shell(self) -> None:
         import importlib.util
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,19 +301,29 @@ class SettingsTests(unittest.TestCase):
                 core = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(core)
 
-                self.assertIsNone(core.validate_settings({"shell": "bash; rm -rf /"})[0])
                 self.assertIsNone(core.validate_settings({"font_size": "99"})[0])
                 self.assertIsNone(core.validate_settings({"theme": "unknown"})[0])
                 self.assertIsNone(core.validate_settings({"background": "red"})[0])
                 data, error = core.save_settings({
-                    "shell": "bash -l", "theme": "nord", "font_size": "18",
+                    "theme": "nord", "font_size": "18",
                     "background": "#101010", "cursor": "#abcdef",
                 })
                 self.assertEqual(error, "")
-                self.assertEqual(data["shell"], "bash -l")
                 self.assertEqual(core.load_settings()["theme"], "nord")
-                self.assertEqual(core.shell_args(), ["bash", "-l"])
                 self.assertEqual(core.save_settings({})[0]["theme"], "dark")
+
+                # Shell belongs to a connection, not to the theme settings.
+                self.assertNotIn("shell", core.DEFAULT_SETTINGS)
+                self.assertEqual(core.validate_shell("bash; rm -rf /")[0], "")
+                self.assertEqual(core.validate_shell("bash -l")[0], "bash -l")
+                conn, error = core.validate_connection({
+                    "name": "host", "host": "example.com", "port": "22",
+                    "username": "root", "shell": "fish",
+                })
+                self.assertEqual(error, "")
+                self.assertEqual(conn["shell"], "fish")
+                core.save_connections([conn])
+                self.assertEqual(core.load_connections()[0]["shell"], "fish")
             finally:
                 if old is None:
                     os.environ.pop("ZBCP_DATA_DIR", None)
