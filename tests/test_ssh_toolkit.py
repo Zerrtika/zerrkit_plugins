@@ -16,6 +16,7 @@ import importlib.util
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -188,6 +189,103 @@ class WebSocketRecvTests(unittest.TestCase):
                 else:
                     os.environ["ZBCP_DATA_DIR"] = old
                 sys.modules.pop("zbc_ssh_pages_recv", None)
+
+
+class WebSocketPushTests(unittest.TestCase):
+    def test_output_is_pushed_without_polling_delay(self) -> None:
+        import asyncio
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ZBCP_DATA_DIR")
+            os.environ["ZBCP_DATA_DIR"] = tmp
+            try:
+                spec = importlib.util.spec_from_file_location("zbc_ssh_pages_push", PLUGIN / "pages.py")
+                assert spec and spec.loader
+                pages = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pages)
+                pages.api_ssh({
+                    "action": ["save"], "name": ["bm_zerrtika_ee_cult"],
+                    "host": ["100.100.10.3"], "port": ["22"], "username": ["root"],
+                })
+
+                class Session:
+                    password_sent = True
+
+                    def __init__(self):
+                        self.output = bytearray()
+                        self.listeners = []
+
+                    def add_listener(self, cb):
+                        self.listeners.append(cb)
+
+                    def remove_listener(self, cb):
+                        if cb in self.listeners:
+                            self.listeners.remove(cb)
+
+                    def emit(self):
+                        for cb in list(self.listeners):
+                            cb()
+
+                    def snapshot(self, cursor):
+                        return bytes(self.output[cursor:]), True
+
+                    def write(self, data):
+                        pass
+
+                    def resize(self, rows, cols):
+                        pass
+
+                session = Session()
+                pages.core.open_session = lambda sid, connection: (session, "")
+
+                class Args:
+                    def get(self, key, default=""):
+                        return {
+                            "connection": "bm_zerrtika_ee_cult",
+                            "sid": "sabcdefgh123456",
+                        }.get(key, default)
+
+                class Request:
+                    args = Args()
+
+                class WS:
+                    def __init__(self):
+                        self.messages = []
+
+                    async def send(self, text):
+                        self.messages.append(text)
+
+                    async def recv(self):
+                        await asyncio.sleep(3600)
+
+                async def run():
+                    ws = WS()
+                    task = asyncio.ensure_future(pages.ws_handler(Request(), ws, "terminal"))
+                    await asyncio.sleep(0.05)
+                    start = time.monotonic()
+                    session.output.extend(b"PUSHED\n")
+                    session.emit()
+                    for _ in range(100):
+                        if any("PUSHED" in m for m in ws.messages):
+                            return time.monotonic() - start, task
+                        await asyncio.sleep(0.005)
+                    return None, task
+
+                elapsed, task = asyncio.run(run())
+                task.cancel()
+                try:
+                    asyncio.get_event_loop().run_until_complete(task)
+                except (asyncio.CancelledError, RuntimeError):
+                    pass
+                self.assertIsNotNone(elapsed)
+                self.assertLess(elapsed, 0.05)
+            finally:
+                if old is None:
+                    os.environ.pop("ZBCP_DATA_DIR", None)
+                else:
+                    os.environ["ZBCP_DATA_DIR"] = old
+                sys.modules.pop("zbc_ssh_pages_push", None)
 
 
 if __name__ == "__main__":

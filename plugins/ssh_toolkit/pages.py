@@ -256,11 +256,21 @@ TERMINAL_JS = r"""
   });
   let cols = 100, rows = 26;
   let screen = [], cursorRow = 0, cursorCol = 0;
+  let historyText = [];
+  const HISTORY_MAX = 5000;
   let fg = '', bg = '', bold = false, underline = false;
   function cell() { return { ch: ' ', cls: '', style: '' }; }
   function reset() {
     screen = Array.from({ length: rows }, () => Array.from({ length: cols }, cell));
+    historyText = [];
     cursorRow = 0; cursorCol = 0; fg = ''; bg = ''; bold = false; underline = false;
+  }
+  function scrollUp() {
+    historyText.push(screen[0].map((item) => item.ch).join('').replace(/\s+$/, ''));
+    if (historyText.length > HISTORY_MAX) historyText.shift();
+    screen.shift();
+    screen.push(Array.from({ length: cols }, cell));
+    cursorRow = rows - 1;
   }
   function classOf() {
     let cls = (fg && !fg.startsWith('#') ? ' t-' + fg : '') +
@@ -274,7 +284,7 @@ TERMINAL_JS = r"""
   }
   function put(ch) {
     if (cursorRow < 0) cursorRow = 0;
-    while (cursorRow >= rows) { screen.push(Array.from({ length: cols }, cell)); rows++; }
+    while (cursorRow >= rows) scrollUp();
     if (cursorCol >= cols) { cursorCol = 0; cursorRow++; }
     const s = classOf();
     screen[cursorRow][cursorCol] = { ch: ch, cls: s.cls, style: s.style };
@@ -322,8 +332,11 @@ TERMINAL_JS = r"""
     const raw = sequence.slice(2, -1);
     if (final === 'm') { sgr(raw.split(';').filter(Boolean)); return; }
     if (final === '?' || raw.startsWith('?')) return;
-    const args = raw.split(';').map(v => (v === '' ? 1 : parseInt(v, 10) || 1));
-    const first = args[0];
+    const parts = raw.split(';');
+    const args = parts.map(v => (v === '' ? 1 : parseInt(v, 10) || 1));
+    // CSI K/J default to 0, not 1; shells rely on bare ESC[K clearing to EOL.
+    const first = parts[0] === '' ? ((final === 'K' || final === 'J') ? 0 : 1)
+                                  : (parseInt(parts[0], 10) || 1);
     if (final === 'A') cursorRow = Math.max(0, cursorRow - first);
     else if (final === 'B') cursorRow = Math.min(rows - 1, cursorRow + first);
     else if (final === 'C') cursorCol = Math.min(cols - 1, cursorCol + first);
@@ -331,16 +344,27 @@ TERMINAL_JS = r"""
     else if (final === 'H' || final === 'f') {
       cursorRow = Math.max(0, (args[0] || 1) - 1);
       cursorCol = Math.max(0, (args[1] || 1) - 1);
+    } else if (final === 'G') {
+      cursorCol = Math.min(cols - 1, Math.max(0, first - 1));
+    } else if (final === 'd') {
+      cursorRow = Math.min(rows - 1, Math.max(0, first - 1));
+    } else if (final === 'E') {
+      cursorRow = Math.min(rows - 1, cursorRow + first); cursorCol = 0;
+    } else if (final === 'F') {
+      cursorRow = Math.max(0, cursorRow - first); cursorCol = 0;
     } else if (final === 'J') {
-      if (first <= 1) {
+      if (first === 2) reset();
+      else if (first === 1) {
+        for (let r = 0; r <= cursorRow; r++) screen[r] = Array.from({ length: cols }, cell);
+      } else {
         for (let c = cursorCol; c < cols; c++) screen[cursorRow][c] = cell();
         for (let r = cursorRow + 1; r < rows; r++) screen[r] = Array.from({ length: cols }, cell);
-      } else reset();
-      if (first === 0 && cursorRow < rows - 1) { /* keep remaining lines */ }
+      }
     } else if (final === 'K') {
-      const from = first === 1 ? 0 : cursorCol;
-      const to = first === 2 ? cols : cols;
-      for (let c = from; c < to; c++) screen[cursorRow][c] = cell();
+      // 0 = cursor to end of line, 1 = start of line to cursor, 2 = whole line.
+      const from = first === 2 ? 0 : (first === 1 ? 0 : cursorCol);
+      const to = first === 1 ? cursorCol + 1 : cols;
+      for (let c = Math.max(0, from); c < to; c++) screen[cursorRow][c] = cell();
     }
   }
   let pending = '';
@@ -429,13 +453,18 @@ TERMINAL_JS = r"""
     while (lines.length > 1 && !lines[lines.length - 1]) lines.pop();
     return lines.join('\n');
   }
-  let deferredRender = false;
-  function render() {
+  let deferredRender = false, renderQueued = false;
+  function renderNow() {
+    renderQueued = false;
     // Replacing innerHTML drops the user's selection, so defer the repaint
     // until they finish selecting and the selection is cleared.
     if (window.getSelection().toString()) { deferredRender = true; return; }
     term.innerHTML = '<div class="ssh-lines">' + htmlOf() + '</div>';
     term.scrollTop = term.scrollHeight;
+  }
+  function render() {
+    // Coalesce bursts of output into one paint per animation frame.
+    if (!renderQueued) { renderQueued = true; requestAnimationFrame(renderNow); }
   }
   document.addEventListener('selectionchange', () => {
     if (deferredRender && !window.getSelection().toString()) {
@@ -471,10 +500,26 @@ TERMINAL_JS = r"""
       else if (frame.type === 'ended') $('ssh-state').textContent = 'Session ended';
     };
   }
+  function reflow(nrows, ncols) {
+    const all = historyText.concat(screen.map((line) =>
+      line.map((item) => item.ch).join('').replace(/\s+$/, '')));
+    const keep = all.slice(-nrows);
+    historyText = all.length > nrows ? all.slice(0, all.length - nrows) : [];
+    rows = nrows; cols = ncols;
+    screen = Array.from({ length: rows }, () => Array.from({ length: cols }, cell));
+    keep.forEach((line, r) => {
+      for (let c = 0; c < line.length && c < cols; c++) {
+        screen[r][c] = { ch: line[c], cls: '', style: '' };
+      }
+    });
+    cursorRow = Math.max(0, Math.min(keep.length - 1, rows - 1));
+    cursorCol = 0;
+    render();
+  }
   function resize() {
     const width = Math.max(40, Math.floor(term.clientWidth / 8.4));
     const height = Math.max(12, Math.floor(term.clientHeight / 16));
-    if (width !== cols || height !== rows) { cols = width; rows = height; reset(); }
+    if (width !== cols || height !== rows) reflow(height, width);
     send({ type: 'resize', rows: rows, cols: cols });
   }
   input.addEventListener('keydown', (event) => {
@@ -524,7 +569,9 @@ TERMINAL_JS = r"""
   }, true);
   let selection = '';
   $('ssh-copy').addEventListener('click', async () => {
-    const text = selection || window.getSelection().toString() || term.textContent;
+    const visible = screen.map((line) => line.map((item) => item.ch).join('').replace(/\s+$/, ''));
+    const text = selection || window.getSelection().toString() ||
+      historyText.concat(visible).join('\n');
     try { await navigator.clipboard.writeText(text); } catch (e) { /* selection remains */ }
   });
   $('ssh-paste').addEventListener('click', async () => {
@@ -683,30 +730,47 @@ async def ws_handler(request: Any, ws: Any, path: str) -> None:
         await ws.send(json.dumps({"type": "error", "message": error}))
         return
     cursor = 0
+    # Output is pushed by the session reader thread instead of polled every
+    # 100ms, which adds up to 100ms of latency to every keystroke's echo.
+    loop = asyncio.get_running_loop()
+    wakeup = asyncio.Event()
+
+    def notify() -> None:
+        loop.call_soon_threadsafe(wakeup.set)
+
+    add_listener = getattr(session, "add_listener", None)
+    remove_listener = getattr(session, "remove_listener", None)
+    if callable(add_listener):
+        add_listener(notify)
     # Sanic's WebSocket recv() cannot be cancelled and restarted: wait_for()
     # leaves an async get in progress, so the next recv() raises
     # "Called get() on Websocket frame assembler while asynchronous get is
     # already in progress" and the socket closes ~0.1s after connecting. Keep
-    # one long-lived recv task and only cancel a short sleep each tick.
+    # one long-lived recv task and only cancel short sleep/wait tasks.
     recv_task = asyncio.ensure_future(ws.recv())
     try:
         await ws.send(json.dumps({"type": "ready", "name": connection["name"]}))
         while True:
-            chunk, alive = await asyncio.to_thread(session.snapshot, cursor)
+            wakeup.clear()
+            chunk, alive = session.snapshot(cursor)
             cursor += len(chunk)
             if chunk:
                 text = chunk.decode("utf-8", "replace")
                 await ws.send(json.dumps({"type": "out", "text": text}))
                 if not session.password_sent:
-                    await asyncio.to_thread(session.maybe_answer_prompt, text)
+                    session.maybe_answer_prompt(text)
             if not alive:
                 await ws.send(json.dumps({"type": "ended"}))
                 break
-            tick = asyncio.ensure_future(asyncio.sleep(0.1))
+            wake_task = asyncio.ensure_future(wakeup.wait())
+            # A slow heartbeat keeps the loop alive when a session is quiet.
+            tick = asyncio.ensure_future(asyncio.sleep(1.0))
             done, _ = await asyncio.wait(
-                {recv_task, tick}, return_when=asyncio.FIRST_COMPLETED
+                {recv_task, wake_task, tick}, return_when=asyncio.FIRST_COMPLETED
             )
-            tick.cancel()
+            for pending in (wake_task, tick):
+                if pending not in done:
+                    pending.cancel()
             if recv_task not in done:
                 continue
             message = recv_task.result()
@@ -733,5 +797,7 @@ async def ws_handler(request: Any, ws: Any, path: str) -> None:
         # Browser disconnects are normal; the SSH process intentionally survives.
         return
     finally:
+        if callable(remove_listener):
+            remove_listener(notify)
         if not recv_task.done():
             recv_task.cancel()

@@ -191,6 +191,7 @@ class Session:
         self.alive = True
         self.last_active = time.time()
         self.password_sent = False
+        self._listeners: list[Any] = []
         self._reader = threading.Thread(
             target=self._read_loop, name=f"zbc-ssh-{sid[:8]}", daemon=True
         )
@@ -208,10 +209,26 @@ class Session:
                 self.output.extend(chunk)
                 if len(self.output) > MAX_BUFFER:
                     del self.output[:-MAX_BUFFER]
+                listeners = list(self._listeners)
+            for callback in listeners:
+                callback()
         with self.lock:
             if self.alive:
                 self.output.extend(b"\r\n\x1b[33m[SSH session ended]\x1b[0m\r\n")
             self.alive = False
+            listeners = list(self._listeners)
+        for callback in listeners:
+            callback()
+
+    def add_listener(self, callback: Any) -> None:
+        """Wake WebSocket handlers as soon as output arrives (no polling)."""
+        with self.lock:
+            self._listeners.append(callback)
+
+    def remove_listener(self, callback: Any) -> None:
+        with self.lock:
+            if callback in self._listeners:
+                self._listeners.remove(callback)
 
     def snapshot(self, cursor: int) -> tuple[bytes, bool]:
         with self.lock:
