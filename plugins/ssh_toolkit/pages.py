@@ -434,7 +434,11 @@ def api_ssh(query: dict[str, list[str]] | None) -> dict[str, Any]:
             return {"ok": False, "message": "Connection not found."}
         return {"ok": True, "connection": item}
     if action == "save":
-        item, error = core.validate_connection(dict(query or {}))
+        # The JSON-page bridge hands handlers a dict of lists (form fields), so
+        # flatten to plain strings before core validation. Passing the raw dict
+        # makes _clean() stringify the list into "['name']", which fails NAME_RE.
+        fields = {key: _field(query, key) for key in (query or {})}
+        item, error = core.validate_connection(fields)
         if error or item is None:
             return {"ok": False, "message": error}
         entries = [entry for entry in core.load_connections() if entry["name"] != item["name"]]
