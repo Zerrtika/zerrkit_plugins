@@ -39,21 +39,58 @@ def _node_options(current: str) -> str:
         selected = " selected" if node["key"] == current else ""
         options.append(
             f'<option value="{_e(node["key"])}"{selected}>'
-            f'{_e(node["name"])}</option>'
+            f'{_e(node["name"])} (Docker node)</option>'
         )
     return "".join(options)
 
 
+def _remote_one(node_key: str, action: str, proxy: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Send one generated Compose project to a remote Docker worker."""
+    changes = data["proxies"][proxy]
+    glob = data["global"]
+    meta = core.PROXIES[proxy]
+    files: dict[str, str] = {
+        meta["config_file"]: changes["config"].strip()
+        or core.default_config(proxy, changes, glob)
+    }
+    for name, content in changes["files"].items():
+        files["extra/" + name] = content
+    if proxy == "caddy" and changes["plugins"]:
+        files["Dockerfile"] = core.caddyfile_from_plugins(changes["plugins"])
+    docker_action = "down" if action in {"down", "stop_all"} else "up"
+    return core_nodes.docker_action(
+        node_key, docker_action, f"zbc-proxy-{proxy}",
+        compose=core.compose_text(proxy, changes, glob, relative=True),
+        env=core.env_text(changes), files=files,
+    )
+
+
 def _remote(node_key: str, action: str, proxy: str = "") -> dict[str, Any] | None:
-    """Forward a fixed deployment action to a named peer node."""
+    """Deploy fixed Compose projects to a registered remote Docker node."""
     if not node_key or node_key == "local" or core_nodes is None:
         return None
     valid = {node["key"] for node in _registered_nodes()}
     if node_key not in valid:
-        return _fail("Unknown or disabled node.")
-    return core_nodes.call_node(
-        node_key, "/api/node/proxy/deploy", {"action": action, "proxy": proxy}
-    )
+        return _fail("Unknown or disabled Docker node.")
+    data = core.state()
+    if proxy:
+        targets = [proxy]
+    else:
+        targets = [
+            key for key in core.PROXIES
+            if key in data["proxies"]
+            and (action != "deploy_all" or data["proxies"][key]["enabled"])
+        ]
+    if not targets:
+        return _ok("Nothing to do — no matching proxy projects.")
+    messages: list[str] = []
+    failed = False
+    for key in targets:
+        result = _remote_one(node_key, action, key, data)
+        messages.append(str(result.get("message") or ""))
+        failed = failed or not result.get("ok")
+    message = " ".join(part for part in messages if part)
+    return _fail(message) if failed else _ok(message or "Deployment completed.")
 
 
 def _e(value: Any) -> str:
@@ -784,7 +821,7 @@ def render_proxy(proxy: str, query: dict[str, list[str]] | None = None) -> dict[
         )
         default_node = str(glob.get("deploy_node", "local"))
         node_picker = (
-            '<label class="form-control"><span class="label-text">Deploy to node</span>'
+            '<label class="form-control"><span class="label-text">Deploy to Docker node</span>'
             '<select id="proxy-node" class="select select-bordered select-xs w-full">'
             + _node_options(default_node) + '</select></label>'
         )
@@ -992,7 +1029,7 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
             "<thead><tr><th>Proxy</th><th>State</th><th>Config</th><th>Ports</th></tr></thead>"
             f'<tbody>{"".join(rows)}</tbody></table></div>'
             '<div class="flex flex-wrap items-end gap-2">'
-            '<label class="form-control"><span class="label-text">Deploy to node</span>'
+            '<label class="form-control"><span class="label-text">Deploy to Docker node</span>'
             '<select id="proxy-global-node" name="deploy_node" class="select select-bordered select-sm w-full">'
             + _node_options(str(glob.get("deploy_node", "local"))) + '</select></label>'
             '<button type="button" class="btn btn-sm btn-success" data-proxy-settings="deploy_all">'

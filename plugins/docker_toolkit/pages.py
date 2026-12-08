@@ -45,6 +45,11 @@ MANAGED_MARKER = "zerrkit.managed_by: reverse_proxy_toolkit"
 COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 
 _LOCK = threading.RLock()
+try:  # core node registry; absent on older panels, so remote deploy is optional.
+    import nodes as core_nodes
+except ImportError:  # pragma: no cover - older panel
+    core_nodes = None  # type: ignore[assignment]
+
 try:  # host.py is the core's single source of OS detection when available.
     import host as _host
     _HOST_OS = _host.HOST_OS
@@ -178,7 +183,7 @@ def _script(area: str) -> str:
     btn.addEventListener('click', function () {
       var fields = {action: btn.dataset.dockerAction};
       Object.keys(btn.dataset).forEach(function (key) {
-        if (['dockerAction', 'confirm', 'contentSource', 'valueFrom', 'valueKey', 'driverFrom', 'pathFrom', 'optsFrom', 'labelsFrom'].indexOf(key) !== -1) return;
+        if (['dockerAction', 'confirm', 'contentSource', 'valueFrom', 'valueKey', 'driverFrom', 'pathFrom', 'optsFrom', 'labelsFrom', 'nodeFrom'].indexOf(key) !== -1) return;
         fields[key] = btn.dataset[key];
       });
       if (btn.dataset.valueFrom) {
@@ -204,6 +209,10 @@ def _script(area: str) -> str:
       if (btn.dataset.contentSource) {
         var editor = document.querySelector(btn.dataset.contentSource);
         fields.content = editor ? editor.value : '';
+      }
+      if (btn.dataset.nodeFrom) {
+        var picker = document.querySelector(btn.dataset.nodeFrom);
+        fields.node = picker ? picker.value : 'local';
       }
       if (btn.dataset.confirm) window.zbcDockerConfirm(btn.dataset.confirm, fields);
       else window.zbcDockerPost(fields, true);
@@ -432,6 +441,19 @@ def _button(label: str, action: str, css: str = "btn-ghost", **data: Any) -> str
         f'<button type="button" class="btn btn-xs {css}" '
         f'data-docker-action="{_e(action)}" {attrs}>{_e(label)}</button>'
     )
+
+
+def _node_options() -> str:
+    options = ['<option value="local">This host (local)</option>']
+    try:
+        registered = list(core_nodes.public_nodes()) if core_nodes is not None else []
+    except Exception:
+        registered = []
+    for node in registered:
+        options.append(
+            f'<option value="{_e(node["key"])}">{_e(node["name"])} (Docker node)</option>'
+        )
+    return "".join(options)
 
 
 # --- settings and safe path resolution -----------------------------------------
@@ -986,6 +1008,16 @@ def render_compose(query: dict[str, list[str]] | None = None) -> dict[str, str]:
             parts.append(_alert("Docker CLI not found on PATH.", "warning"))
 
         parts.append(
+            '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-2">'
+            '<h3 class="card-title text-base">Remote Docker node</h3>'
+            '<p class="text-xs text-base-content/60">Choose a registered Docker node to '
+            'deploy these projects to. The Up/Restart/Stop/Down buttons keep using this host.</p>'
+            '<label class="form-control max-w-xs"><span class="label-text">Deploy to Docker node</span>'
+            '<select id="compose-node" class="select select-bordered select-sm w-full">'
+            + _node_options() + '</select></label></div></section>'
+        )
+
+        parts.append(
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-3">'
             '<h3 class="card-title text-base">New project</h3>'
             '<div class="flex flex-wrap items-end gap-2">'
@@ -1016,6 +1048,11 @@ def render_compose(query: dict[str, list[str]] | None = None) -> dict[str, str]:
                     + _button("Stop", "stop", "btn-warning", project=item["name"])
                     + _button("Down", "down", "btn-error", project=item["name"],
                               confirm=f"Run compose down for {item['name']}?")
+                    + _button("Deploy to node", "node_up", "btn-info",
+                              project=item["name"], node_from="#compose-node")
+                    + _button("Down on node", "node_down", "btn-error",
+                              project=item["name"], node_from="#compose-node",
+                              confirm=f"Run compose down on the node for {item['name']}?")
                     + f'<a class="btn btn-xs btn-ghost" href="/docker/compose?project={_e(item["name"])}">Edit files</a>'
                     + "</div></div></div>"
                 )
@@ -1392,6 +1429,34 @@ def api_compose(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
             if action == "logs":
                 return _ok("Loaded logs.", text=output)
             return _ok(f"Compose {action} completed for {directory.name}.")
+
+        if action in {"node_up", "node_down"}:
+            node = _field(payload, "node")
+            if not node or node == "local" or core_nodes is None:
+                return _fail("Choose a registered Docker node.")
+            valid = {item["key"] for item in core_nodes.public_nodes()}
+            if node not in valid:
+                return _fail("Unknown or disabled Docker node.")
+            directory = _project_dir(root, _field(payload, "project"))
+            _assert_not_managed(directory)
+            compose = _compose_file(directory)
+            if compose is None:
+                return _fail("No Compose file found in that project.")
+            files: dict[str, str] = {}
+            for path in sorted(directory.rglob("*")):
+                if not path.is_file() or path.stat().st_size > _MAX_FILE_BYTES:
+                    continue
+                files[path.relative_to(directory).as_posix()] = path.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            result = core_nodes.docker_action(
+                node, "up" if action == "node_up" else "down", directory.name,
+                compose=files.pop(compose.name, ""), env=files.pop(".env", ""),
+                files=files,
+            )
+            if not result.get("ok"):
+                return _fail(str(result.get("message") or "Deployment failed."))
+            return _ok(str(result.get("message") or "Deployment completed."))
 
         if action == "new":
             directory = _project_dir(root, _field(payload, "name"), must_exist=False)

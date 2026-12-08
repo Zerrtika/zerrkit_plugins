@@ -2,7 +2,7 @@
   "key": "reverse_proxy_toolkit",
   "name": "Reverse Proxy Toolkit",
   "description": "Deploy Caddy and HAProxy through Docker Compose. Per-proxy port/network selectors, env variables, config file editor, additional files and a Caddy plugin builder. Requires Docker Toolkit.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Zerrtika",
   "platforms": {
     "windows": { "launcher": "", "requirements": ["docker"] },
