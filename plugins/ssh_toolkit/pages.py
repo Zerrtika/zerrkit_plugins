@@ -382,7 +382,7 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     connection = _connection(name)
     label = _e(name or "unattached shell")
     markup = f"""
-<div class="flex flex-col gap-2 h-[calc(100vh-9rem)] min-h-[400px]">
+<div id="ssh-terminal-page" class="flex flex-col gap-2 h-[calc(100vh-14rem)] min-h-[320px]">
   <div class="flex items-center justify-between flex-wrap gap-2">
     <h1 class="text-xl font-semibold">SSH Terminal — {label}</h1>
     <div class="flex items-center gap-2">
@@ -402,7 +402,11 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     The session lives on the panel, so refreshing this tab or signing in again reattaches to it.</p>
 </div>
 <style>
-.ssh-term {{ line-height: 1.15; white-space: pre; }}
+/* The core page shell caps content at max-w-5xl; a terminal needs the full
+   width of the drawer content, so break out of that centered column. */
+#ssh-terminal-page {{ width: calc(100vw - 5rem); margin-left: calc(50% - (100vw - 5rem) / 2); }}
+@media (max-width: 1023px) {{ #ssh-terminal-page {{ width: 100%; margin-left: 0; }} }}
+.ssh-term {{ line-height: 1.15; white-space: pre; tab-size: 8; }}
 .ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
 .ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
 .ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}
