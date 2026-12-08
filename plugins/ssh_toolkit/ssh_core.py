@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -28,6 +29,7 @@ DATA_DIR = (
     Path(_DATA_OVERRIDE).resolve() if _DATA_OVERRIDE else PLUGIN_ROOT / "runtime"
 ) / "plugin_data" / "ssh_toolkit"
 CONNECTIONS = DATA_DIR / "connections.json"
+SETTINGS = DATA_DIR / "settings.json"
 KEY_DIR = DATA_DIR / "keys"
 CREDENTIALS = (
     Path(_DATA_OVERRIDE).resolve() if _DATA_OVERRIDE else PLUGIN_ROOT / "runtime"
@@ -41,6 +43,40 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,79}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,254}$")
 USER_RE = re.compile(r"^[A-Za-z0-9_.\-@]{0,120}$")
 SID_RE = re.compile(r"^[A-Za-z0-9_\-]{8,80}$")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_./\-]{1,40}$")
+FONT_FAMILIES = ("monospace", "ui-monospace, monospace", "Menlo, Consolas, monospace",
+                 "Courier New, monospace", "DejaVu Sans Mono, monospace")
+THEMES: dict[str, dict[str, str]] = {
+    "dark": {
+        "background": "#000000", "foreground": "#f8f9fa", "cursor": "#d0d0d0",
+        "colors": ["#555555", "#ff6b6b", "#69db7c", "#ffd43b", "#74c0fc", "#e599f7",
+                   "#66d9e8", "#f8f9fa", "#868e96", "#ff8787", "#8ce99a", "#ffe066",
+                   "#91a7ff", "#e599f7", "#66d9e8", "#ffffff"],
+    },
+    "light": {
+        "background": "#ffffff", "foreground": "#212529", "cursor": "#343a40",
+        "colors": ["#495057", "#c92a2a", "#2b8a3e", "#e67700", "#1c7ed6", "#862e9c",
+                   "#0c8599", "#f8f9fa", "#868e96", "#fa5252", "#40c057", "#fcc419",
+                   "#4dabf7", "#9775fa", "#22b8cf", "#ffffff"],
+    },
+    "nord": {
+        "background": "#2e3440", "foreground": "#d8dee9", "cursor": "#88c0d0",
+        "colors": ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead",
+                   "#88c0d0", "#e5e9f0", "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b",
+                   "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"],
+    },
+    "solarized": {
+        "background": "#002b36", "foreground": "#93a1a1", "cursor": "#2aa198",
+        "colors": ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682",
+                   "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83",
+                   "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"],
+    },
+}
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "shell": "", "theme": "dark", "font_family": FONT_FAMILIES[0],
+    "font_size": 14, "background": "", "foreground": "", "cursor": "",
+}
 _LOCK = threading.RLock()
 _SESSIONS: dict[str, "Session"] = {}
 
@@ -56,6 +92,71 @@ IS_POSIX = sys.platform != "win32"
 
 def _clean(value: Any, limit: int = 200) -> str:
     return str(value or "").strip()[:limit]
+
+
+def validate_settings(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
+    """Return safe terminal settings, or an error message."""
+    data = dict(DEFAULT_SETTINGS)
+    if not raw:
+        return data, ""
+    shell = _clean(raw.get("shell"), 80)
+    if shell:
+        try:
+            tokens = shlex.split(shell)
+        except ValueError:
+            return None, "Invalid shell command."
+        if not tokens or len(tokens) > 4 or any(not TOKEN_RE.fullmatch(t) for t in tokens):
+            return None, "Shell must be a simple command (letters, digits, '.', '-', '/')."
+        data["shell"] = " ".join(tokens)
+    theme = _clean(raw.get("theme"), 20) or data["theme"]
+    if theme not in THEMES:
+        return None, "Unknown colour theme."
+    data["theme"] = theme
+    font = _clean(raw.get("font_family"), 80) or data["font_family"]
+    if font not in FONT_FAMILIES:
+        return None, "Unsupported font family."
+    data["font_family"] = font
+    try:
+        size = int(raw.get("font_size", 14))
+    except (TypeError, ValueError):
+        return None, "Font size must be a number."
+    if not 10 <= size <= 24:
+        return None, "Font size must be between 10 and 24."
+    data["font_size"] = size
+    for key in ("background", "foreground", "cursor"):
+        value = _clean(raw.get(key), 7)
+        if value and not HEX_COLOR_RE.fullmatch(value):
+            return None, f"Invalid {key} colour; use #rrggbb."
+        data[key] = value
+    return data, ""
+
+
+def load_settings() -> dict[str, Any]:
+    try:
+        raw = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return dict(DEFAULT_SETTINGS)
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_SETTINGS)
+    result, _ = validate_settings(raw)
+    return result or dict(DEFAULT_SETTINGS)
+
+
+def save_settings(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
+    data, error = validate_settings(raw)
+    if error or data is None:
+        return None, error
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    temp = SETTINGS.with_name(SETTINGS.name + ".tmp")
+    with _LOCK:
+        temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temp.replace(SETTINGS)
+    return data, ""
+
+
+def shell_args() -> list[str]:
+    shell = load_settings()["shell"]
+    return shlex.split(shell) if shell else []
 
 
 def load_connections() -> list[dict[str, Any]]:
@@ -355,6 +456,8 @@ def open_session(sid: str, connection: dict[str, Any]) -> tuple[Session | None, 
     if key_file:
         argv.extend(["-i", key_file, "-o", "IdentitiesOnly=yes"])
     argv.append(target)
+    # A configured default shell is a fixed remote command, never shell input.
+    argv.extend(shell_args())
     env = os.environ.copy()
     env.setdefault("TERM", "xterm-256color")
     env.setdefault("COLORTERM", "truecolor")

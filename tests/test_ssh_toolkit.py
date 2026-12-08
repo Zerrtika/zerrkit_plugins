@@ -288,5 +288,39 @@ class WebSocketPushTests(unittest.TestCase):
                 sys.modules.pop("zbc_ssh_pages_push", None)
 
 
+class SettingsTests(unittest.TestCase):
+    def test_settings_validate_and_drive_shell(self) -> None:
+        import importlib.util
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ZBCP_DATA_DIR")
+            os.environ["ZBCP_DATA_DIR"] = tmp
+            try:
+                spec = importlib.util.spec_from_file_location("zbc_ssh_core_settings", PLUGIN / "ssh_core.py")
+                assert spec and spec.loader
+                core = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(core)
+
+                self.assertIsNone(core.validate_settings({"shell": "bash; rm -rf /"})[0])
+                self.assertIsNone(core.validate_settings({"font_size": "99"})[0])
+                self.assertIsNone(core.validate_settings({"theme": "unknown"})[0])
+                self.assertIsNone(core.validate_settings({"background": "red"})[0])
+                data, error = core.save_settings({
+                    "shell": "bash -l", "theme": "nord", "font_size": "18",
+                    "background": "#101010", "cursor": "#abcdef",
+                })
+                self.assertEqual(error, "")
+                self.assertEqual(data["shell"], "bash -l")
+                self.assertEqual(core.load_settings()["theme"], "nord")
+                self.assertEqual(core.shell_args(), ["bash", "-l"])
+                self.assertEqual(core.save_settings({})[0]["theme"], "dark")
+            finally:
+                if old is None:
+                    os.environ.pop("ZBCP_DATA_DIR", None)
+                else:
+                    os.environ["ZBCP_DATA_DIR"] = old
+                sys.modules.pop("zbc_ssh_core_settings", None)
+
+
 if __name__ == "__main__":
     unittest.main()

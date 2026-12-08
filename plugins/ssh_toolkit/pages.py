@@ -70,7 +70,10 @@ def render_connections(query: dict[str, list[str]]) -> dict[str, str]:
   <div class="flex items-center justify-between flex-wrap gap-2">
     <div><h1 class="text-2xl font-semibold">SSH Toolkit</h1>
       <p class="text-sm opacity-70">Save connections and open persistent browser terminals.</p></div>
-    <a class="btn btn-sm" href="/ssh/terminal">Open terminal</a>
+    <div class="flex gap-2">
+      <a class="btn btn-sm" href="/ssh/settings">Terminal settings</a>
+      <a class="btn btn-sm" href="/ssh/terminal">Open terminal</a>
+    </div>
   </div>
   <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
     <h2 class="card-title text-lg">Saved connections</h2>{_rows()}
@@ -309,9 +312,9 @@ TERMINAL_JS = r"""
       else if (n === 1) bold = true;
       else if (n === 4) underline = true;
       else if (n >= 30 && n <= 37) fg = colors[n - 30];
-      else if (n >= 90 && n <= 97) fg = colors[n - 90];
+      else if (n >= 90 && n <= 97) fg = 'bright-' + colors[n - 90];
       else if (n >= 40 && n <= 47) bg = colors[n - 40];
-      else if (n >= 100 && n <= 107) bg = colors[n - 100];
+      else if (n >= 100 && n <= 107) bg = 'bright-' + colors[n - 100];
       else if (n === 38 && nums[i + 1] === 5) { fg = xterm256(nums[i + 2]); i += 2; }
       else if (n === 48 && nums[i + 1] === 5) { bg = xterm256(nums[i + 2]); i += 2; }
       else if (n === 38 && nums[i + 1] === 2) {
@@ -633,8 +636,19 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     name = _field(query, "connection")
     connection = _connection(name)
     label = _e(name or "unattached shell")
+    s = core.load_settings()
+    palette = core.THEMES[s["theme"]]["colors"]
+    variables = [
+        ("--zbc-ssh-bg", s["background"] or core.THEMES[s["theme"]]["background"]),
+        ("--zbc-ssh-fg", s["foreground"] or core.THEMES[s["theme"]]["foreground"]),
+        ("--zbc-ssh-cursor", s["cursor"] or core.THEMES[s["theme"]]["cursor"]),
+        ("--zbc-ssh-font", s["font_family"]),
+        ("--zbc-ssh-size", f'{s["font_size"]}px'),
+    ]
+    variables += [(f"--zbc-ssh-c{i}", color) for i, color in enumerate(palette)]
+    css_vars = "".join(f"{key}:{_e(value)};" for key, value in variables)
     markup = f"""
-<div id="ssh-terminal-page" class="mx-auto flex flex-col gap-2" style="height:75vh;min-height:320px">
+<div id="ssh-terminal-page" class="mx-auto flex flex-col gap-2" style="height:75vh;min-height:320px;{css_vars}">
   <div class="flex items-center justify-between flex-wrap gap-2">
     <h1 class="text-xl font-semibold" id="ssh-title">SSH Terminal — {label}</h1>
     <div class="flex items-center gap-2">
@@ -660,19 +674,30 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
     The session lives on the panel, so refreshing this tab or signing in again reattaches to it.</p>
 </div>
 <style>
-/* fitTerminal() sets the width/offset from the drawer's available space. */
-.ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden; }}
+/* Theme variables come from /ssh/settings; fitTerminal() sets the size. */
+.ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden;
+  background: var(--zbc-ssh-bg, #000); color: var(--zbc-ssh-fg, #f8f9fa);
+  font-family: var(--zbc-ssh-font, monospace); font-size: var(--zbc-ssh-size, 14px); }}
 .ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; user-select: text; }}
-.ssh-cursor {{ background: #d0d0d0; color: #000; animation: ssh-blink 1.06s step-end infinite; }}
+.ssh-cursor {{ background: var(--zbc-ssh-cursor, #d0d0d0); color: #000;
+  animation: ssh-blink 1.06s step-end infinite; }}
 @keyframes ssh-blink {{ 50% {{ background: transparent; color: inherit; }} }}
-.ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
-.ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
-.ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}
-.ssh-term .t-cyan {{ color: #66d9e8; }} .ssh-term .t-white {{ color: #f8f9fa; }}
-.ssh-term .b-black {{ background: #555; }} .ssh-term .b-red {{ background: #a61b1b; }}
-.ssh-term .b-green {{ background: #2b8a3e; }} .ssh-term .b-yellow {{ background: #e67700; }}
-.ssh-term .b-blue {{ background: #1c7ed6; }} .ssh-term .b-magenta {{ background: #862e9c; }}
-.ssh-term .b-cyan {{ background: #0c8599; }} .ssh-term .b-white {{ background: #f8f9fa; color: #000; }}
+.ssh-term .t-black {{ color: var(--zbc-ssh-c0); }} .ssh-term .t-red {{ color: var(--zbc-ssh-c1); }}
+.ssh-term .t-green {{ color: var(--zbc-ssh-c2); }} .ssh-term .t-yellow {{ color: var(--zbc-ssh-c3); }}
+.ssh-term .t-blue {{ color: var(--zbc-ssh-c4); }} .ssh-term .t-magenta {{ color: var(--zbc-ssh-c5); }}
+.ssh-term .t-cyan {{ color: var(--zbc-ssh-c6); }} .ssh-term .t-white {{ color: var(--zbc-ssh-c7); }}
+.ssh-term .b-black {{ background: var(--zbc-ssh-c0); }} .ssh-term .b-red {{ background: var(--zbc-ssh-c1); }}
+.ssh-term .b-green {{ background: var(--zbc-ssh-c2); }} .ssh-term .b-yellow {{ background: var(--zbc-ssh-c3); }}
+.ssh-term .b-blue {{ background: var(--zbc-ssh-c4); }} .ssh-term .b-magenta {{ background: var(--zbc-ssh-c5); }}
+.ssh-term .b-cyan {{ background: var(--zbc-ssh-c6); }} .ssh-term .b-white {{ background: var(--zbc-ssh-c7); color: #000; }}
+.ssh-term .t-bright-black {{ color: var(--zbc-ssh-c8); }} .ssh-term .t-bright-red {{ color: var(--zbc-ssh-c9); }}
+.ssh-term .t-bright-green {{ color: var(--zbc-ssh-c10); }} .ssh-term .t-bright-yellow {{ color: var(--zbc-ssh-c11); }}
+.ssh-term .t-bright-blue {{ color: var(--zbc-ssh-c12); }} .ssh-term .t-bright-magenta {{ color: var(--zbc-ssh-c13); }}
+.ssh-term .t-bright-cyan {{ color: var(--zbc-ssh-c14); }} .ssh-term .t-bright-white {{ color: var(--zbc-ssh-c15); }}
+.ssh-term .b-bright-black {{ background: var(--zbc-ssh-c8); }} .ssh-term .b-bright-red {{ background: var(--zbc-ssh-c9); }}
+.ssh-term .b-bright-green {{ background: var(--zbc-ssh-c10); }} .ssh-term .b-bright-yellow {{ background: var(--zbc-ssh-c11); }}
+.ssh-term .b-bright-blue {{ background: var(--zbc-ssh-c12); }} .ssh-term .b-bright-magenta {{ background: var(--zbc-ssh-c13); }}
+.ssh-term .b-bright-cyan {{ background: var(--zbc-ssh-c14); }} .ssh-term .b-bright-white {{ background: var(--zbc-ssh-c15); color: #000; }}
 .ssh-term .t-bold {{ font-weight: 700; }} .ssh-term .t-underline {{ text-decoration: underline; }}
 .ssh-input {{ position: absolute; opacity: 0; width: 1px; height: 1px; left: -9999px; }}
 </style>
@@ -729,6 +754,121 @@ def api_ssh(query: dict[str, list[str]] | None) -> dict[str, Any]:
 def api_ssh_credentials(query: dict[str, list[str]] | None) -> dict[str, Any]:
     choices = core.credential_choices()
     return {"ok": True, "available": bool(choices), "credentials": choices}
+
+
+def api_ssh_settings(query: dict[str, list[str]] | None) -> dict[str, Any]:
+    action = _field(query, "action", "get")
+    if action == "get":
+        return {"ok": True, "settings": core.load_settings(), "themes": list(core.THEMES),
+                "fonts": list(core.FONT_FAMILIES)}
+    if action == "reset":
+        data, error = core.save_settings(dict(core.DEFAULT_SETTINGS))
+        return ({"ok": True, "settings": data, "message": "Settings reset."} if data
+                else {"ok": False, "message": error})
+    if action == "save":
+        fields = {key: _field(query, key) for key in (query or {})}
+        data, error = core.save_settings(fields)
+        if data is None:
+            return {"ok": False, "message": error}
+        return {"ok": True, "settings": data,
+                "message": "Settings saved. New sessions use them immediately."}
+    return {"ok": False, "message": "Unknown action."}
+
+
+def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]:
+    s = core.load_settings()
+    themes = "".join(
+        f'<option value="{_e(name)}"{" selected" if name == s["theme"] else ""}>'
+        f'{_e(name.title())}</option>' for name in core.THEMES
+    )
+    fonts = "".join(
+        f'<option value="{_e(name)}"{" selected" if name == s["font_family"] else ""}>'
+        f'{_e(name)}</option>' for name in core.FONT_FAMILIES
+    )
+    shells = "".join(
+        f'<option value="{_e(value)}"{" selected" if s["shell"] == value else ""}>'
+        f'{_e(label)}</option>'
+        for value, label in (("", "Remote login shell (default)"), ("fish", "fish"),
+                             ("bash -l", "bash (login)"), ("zsh -l", "zsh (login)"),
+                             ("custom", "Custom command…"))
+    )
+    markup = f"""
+<div class="space-y-6">
+  <div><h1 class="text-2xl font-semibold">SSH terminal settings</h1>
+    <p class="text-sm opacity-70">Defaults for new terminal sessions. Saved under
+    <code>runtime/plugin_data/ssh_toolkit/</code>.</p></div>
+  <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
+    <h2 class="card-title text-lg">Session</h2>
+    <label class="form-control"><span class="label-text">Default shell on the remote host</span>
+      <select class="select select-bordered w-full" id="ssh-set-shell">{shells}</select></label>
+    <label class="form-control hidden" id="ssh-custom-shell-row"><span class="label-text">Custom shell command</span>
+      <input class="input input-bordered w-full" id="ssh-set-shell-custom" value="{_e(s['shell'])}"
+             placeholder="fish" maxlength="80"></label>
+    <p class="text-xs opacity-60">The command is passed as a fixed argument to ssh, never through a shell.</p>
+  </div></section>
+  <section class="card bg-base-100 border border-base-300"><div class="card-body gap-3">
+    <h2 class="card-title text-lg">Theme</h2>
+    <div class="grid gap-3 md:grid-cols-2">
+      <label class="form-control"><span class="label-text">Colour theme</span>
+        <select class="select select-bordered w-full" id="ssh-set-theme">{themes}</select></label>
+      <label class="form-control"><span class="label-text">Font family</span>
+        <select class="select select-bordered w-full" id="ssh-set-font">{fonts}</select></label>
+      <label class="form-control"><span class="label-text">Font size (10–24 px)</span>
+        <input class="input input-bordered w-full" type="number" id="ssh-set-size"
+               value="{s['font_size']}" min="10" max="24"></label>
+    </div>
+    <div class="grid gap-3 md:grid-cols-3">
+      <label class="form-control"><span class="label-text">Background (#rrggbb, blank = theme)</span>
+        <input class="input input-bordered w-full" id="ssh-set-bg" value="{_e(s['background'])}" placeholder="#000000"></label>
+      <label class="form-control"><span class="label-text">Foreground (#rrggbb, blank = theme)</span>
+        <input class="input input-bordered w-full" id="ssh-set-fg" value="{_e(s['foreground'])}" placeholder="#f8f9fa"></label>
+      <label class="form-control"><span class="label-text">Cursor (#rrggbb, blank = theme)</span>
+        <input class="input input-bordered w-full" id="ssh-set-cursor" value="{_e(s['cursor'])}" placeholder="#d0d0d0"></label>
+    </div>
+  </div></section>
+  <div class="flex flex-wrap gap-2">
+    <button class="btn btn-primary btn-sm" type="button" id="ssh-set-save">Save settings</button>
+    <button class="btn btn-sm" type="button" id="ssh-set-reset">Reset to defaults</button>
+  </div>
+</div>
+<script>
+(function () {{
+  const $ = (id) => document.getElementById(id);
+  const notify = (message, bad) => {{
+    if (window.zbcToast) {{ window.zbcToast(message, bad ? 'error' : 'success'); return; }}
+    alert(message);
+  }};
+  const shell = $('ssh-set-shell');
+  function syncShell() {{
+    $('ssh-custom-shell-row').classList.toggle('hidden', shell.value !== 'custom');
+  }}
+  shell.addEventListener('change', syncShell);
+  syncShell();
+  async function post(fields) {{
+    const response = await fetch('/api/ssh/settings', {{ method: 'POST',
+      body: new URLSearchParams(fields) }});
+    return response.json();
+  }}
+  function currentShell() {{
+    return shell.value === 'custom' ? $('ssh-set-shell-custom').value : shell.value;
+  }}
+  $('ssh-set-save').addEventListener('click', async () => {{
+    const result = await post({{ action: 'save', shell: currentShell(),
+      theme: $('ssh-set-theme').value, font_family: $('ssh-set-font').value,
+      font_size: $('ssh-set-size').value, background: $('ssh-set-bg').value,
+      foreground: $('ssh-set-fg').value, cursor: $('ssh-set-cursor').value }});
+    notify(result.message || 'Saved', !result.ok);
+  }});
+  $('ssh-set-reset').addEventListener('click', async () => {{
+    if (!confirm('Reset SSH terminal settings to defaults?')) return;
+    const result = await post({{ action: 'reset' }});
+    notify(result.message || 'Reset', !result.ok);
+    if (result.ok) location.reload();
+  }});
+}})();
+</script>
+"""
+    return {"{{SSH_SETTINGS}}": markup}
 
 
 async def ws_handler(request: Any, ws: Any, path: str) -> None:

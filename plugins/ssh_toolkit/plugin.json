@@ -2,7 +2,7 @@
   "key": "ssh_toolkit",
   "name": "SSH Toolkit",
   "description": "Browser SSH terminal with saved connections, sessions that survive tab refresh/re-login, shell key handling for editors, and optional Credentials Toolkit auth sources.",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "author": "ZerrKit",
   "platforms": {
     "windows": {"launcher": ""},
@@ -39,11 +39,28 @@
       "template": "terminal.html",
       "handler": "render_terminal"
     },
+    "settings": {
+      "path": "/ssh/settings",
+      "title": "SSH Settings",
+      "nav": "Settings",
+      "icon": "settings",
+      "group": "SSH Toolkit",
+      "order": 2,
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
     "api": {
       "path": "/api/ssh",
       "title": "SSH connections",
       "kind": "json",
       "handler": "api_ssh"
+    },
+    "api_settings": {
+      "path": "/api/ssh/settings",
+      "title": "SSH terminal settings",
+      "kind": "json",
+      "handler": "api_ssh_settings"
     },
     "api_credentials": {
       "path": "/api/ssh/credentials",

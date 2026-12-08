@@ -84,7 +84,7 @@
       "key": "ssh_toolkit",
       "name": "SSH Toolkit",
       "description": "Low-latency browser SSH terminal in a 75% container with tabs for multiple sessions, ANSI/256/truecolor output, scrollback, blinking block cursor and live position, correct cursor redraw, fish terminal-query compatibility, selectable output, saved connections and optional Credentials Toolkit auth sources.",
-      "version": "0.1.14",
+      "version": "0.2.0",
       "zip": "archives/SSHToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     }
