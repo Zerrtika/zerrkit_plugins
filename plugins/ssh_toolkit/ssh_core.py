@@ -338,9 +338,12 @@ def open_session(sid: str, connection: dict[str, Any]) -> tuple[Session | None, 
     if key_file:
         argv.extend(["-i", key_file, "-o", "IdentitiesOnly=yes"])
     argv.append(target)
+    env = os.environ.copy()
+    env.setdefault("TERM", "xterm-256color")
+    env.setdefault("COLORTERM", "truecolor")
     kwargs: dict[str, Any] = {
         "stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
-        "stderr": subprocess.STDOUT, "shell": False,
+        "stderr": subprocess.STDOUT, "shell": False, "env": env,
     }
     if sys.platform.startswith("win"):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

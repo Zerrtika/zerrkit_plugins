@@ -257,28 +257,44 @@ TERMINAL_JS = r"""
   let cols = 100, rows = 26;
   let screen = [], cursorRow = 0, cursorCol = 0;
   let fg = '', bg = '', bold = false, underline = false;
-  function cell() { return { ch: ' ', cls: '' }; }
+  function cell() { return { ch: ' ', cls: '', style: '' }; }
   function reset() {
     screen = Array.from({ length: rows }, () => Array.from({ length: cols }, cell));
     cursorRow = 0; cursorCol = 0; fg = ''; bg = ''; bold = false; underline = false;
   }
   function classOf() {
-    let cls = (fg ? ' t-' + fg : '') + (bg ? ' b-' + bg : '');
+    let cls = (fg && !fg.startsWith('#') ? ' t-' + fg : '') +
+              (bg && !bg.startsWith('#') ? ' b-' + bg : '');
     if (bold) cls += ' t-bold';
     if (underline) cls += ' t-underline';
-    return cls.trim();
+    let style = '';
+    if (fg.startsWith('#')) style += 'color:' + fg + ';';
+    if (bg.startsWith('#')) style += 'background:' + bg + ';';
+    return { cls: cls.trim(), style: style };
   }
   function put(ch) {
     if (cursorRow < 0) cursorRow = 0;
     while (cursorRow >= rows) { screen.push(Array.from({ length: cols }, cell)); rows++; }
     if (cursorCol >= cols) { cursorCol = 0; cursorRow++; }
-    screen[cursorRow][cursorCol] = { ch: ch, cls: classOf() };
+    const s = classOf();
+    screen[cursorRow][cursorCol] = { ch: ch, cls: s.cls, style: s.style };
     cursorCol++;
   }
   const colors = ['black','red','green','yellow','blue','magenta','cyan','white'];
+  function xterm256(n) {
+    if (n < 16) return colors[n % 8];
+    if (n < 232) {
+      const c = n - 16, r = Math.floor(c / 36), g = Math.floor((c % 36) / 6), b = c % 6;
+      const v = (x) => x ? x * 51 : 0;
+      return '#' + [v(r), v(g), v(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+    }
+    const v = (n - 232) * 10 + 8;
+    return '#' + v.toString(16).padStart(2, '0').repeat(3);
+  }
   function sgr(values) {
     const nums = values.length ? values.map(Number) : [0];
-    for (const n of nums) {
+    for (let i = 0; i < nums.length; i++) {
+      const n = nums[i];
       if (n === 0) { fg = ''; bg = ''; bold = false; underline = false; }
       else if (n === 1) bold = true;
       else if (n === 4) underline = true;
@@ -286,12 +302,24 @@ TERMINAL_JS = r"""
       else if (n >= 90 && n <= 97) fg = colors[n - 90];
       else if (n >= 40 && n <= 47) bg = colors[n - 40];
       else if (n >= 100 && n <= 107) bg = colors[n - 100];
+      else if (n === 38 && nums[i + 1] === 5) { fg = xterm256(nums[i + 2]); i += 2; }
+      else if (n === 48 && nums[i + 1] === 5) { bg = xterm256(nums[i + 2]); i += 2; }
+      else if (n === 38 && nums[i + 1] === 2) {
+        fg = '#' + [nums[i + 2], nums[i + 3], nums[i + 4]]
+          .map((v) => Math.max(0, Math.min(255, v || 0)).toString(16).padStart(2, '0')).join('');
+        i += 4;
+      }
+      else if (n === 48 && nums[i + 1] === 2) {
+        bg = '#' + [nums[i + 2], nums[i + 3], nums[i + 4]]
+          .map((v) => Math.max(0, Math.min(255, v || 0)).toString(16).padStart(2, '0')).join('');
+        i += 4;
+      }
       else if (n === 39) fg = '';
       else if (n === 49) bg = '';
     }
   }
   function esc(sequence, final) {
-    const raw = sequence.slice(1, -1);
+    const raw = sequence.slice(2, -1);
     if (final === 'm') { sgr(raw.split(';').filter(Boolean)); return; }
     if (final === '?' || raw.startsWith('?')) return;
     const args = raw.split(';').map(v => (v === '' ? 1 : parseInt(v, 10) || 1));
@@ -327,10 +355,10 @@ TERMINAL_JS = r"""
   }
   function answerString(seq, kind) {
     if (kind === 'P' && seq.startsWith('+q')) {
-      // XTGETTCAP: "+q<hex>+q<hex>". Answer every capability with an empty
-      // value, which is enough to end the query.
-      const caps = seq.slice(2).split('+q').filter(Boolean);
-      return '\x1bP' + caps.map((c) => '+r' + c + '=').join('') + '\x1b\\';
+      // XTGETTCAP expects DCS 0 + r ST for "no capabilities". A bare "+r..."
+      // reply is invalid and fish reads it back as typed text (the
+      // "Unsupported use of '='" error). This form ends the query cleanly.
+      return '\x1bP0+r\x1b\\';
     }
     if (kind === ']' && /^1337;/.test(seq)) return '\x1b\\';
     return '';
@@ -376,22 +404,24 @@ TERMINAL_JS = r"""
   }
   function htmlOf() {
     const lines = screen.map((line) => {
-      let out = '', cls = '';
+      let out = '', attr = '';
       let last = -1;
       for (let c = 0; c < line.length; c++) {
         if (line[c].ch !== ' ') last = c;
       }
       for (let c = 0; c <= last; c++) {
         const item = line[c];
-        if (item.cls !== cls) {
+        const next = (item.cls ? ' class="' + item.cls + '"' : '') +
+                     (item.style ? ' style="' + item.style + '"' : '');
+        if (next !== attr) {
           if (out) out += '</span>';
-          cls = item.cls;
-          out += cls ? '<span class="' + cls + '">' : '';
+          attr = next;
+          out += attr ? '<span' + attr + '>' : '';
         }
         const escaped = item.ch === '&' ? '&amp;' : item.ch === '<' ? '&lt;' : item.ch === '>' ? '&gt;' : item.ch;
         out += escaped;
       }
-      if (cls) out += '</span>';
+      if (attr) out += '</span>';
       return out;
     });
     // Drop trailing blank rows so a short session does not fill the box with

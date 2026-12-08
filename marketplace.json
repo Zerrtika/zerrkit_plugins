@@ -83,8 +83,8 @@
     {
       "key": "ssh_toolkit",
       "name": "SSH Toolkit",
-      "description": "Browser SSH terminal in a 75% container with tabs for multiple sessions, fish terminal-query compatibility, selectable output, saved connections and optional Credentials Toolkit auth sources.",
-      "version": "0.1.9",
+      "description": "Browser SSH terminal in a 75% container with tabs for multiple sessions, ANSI/256/truecolor output, fish terminal-query compatibility, selectable output, saved connections and optional Credentials Toolkit auth sources.",
+      "version": "0.1.10",
       "zip": "archives/SSHToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     }
