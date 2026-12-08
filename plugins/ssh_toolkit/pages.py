@@ -266,9 +266,13 @@ TERMINAL_JS = r"""
     render();
   }
   function htmlOf() {
-    return screen.map((line, r) => {
+    const lines = screen.map((line) => {
       let out = '', cls = '';
+      let last = -1;
       for (let c = 0; c < line.length; c++) {
+        if (line[c].ch !== ' ') last = c;
+      }
+      for (let c = 0; c <= last; c++) {
         const item = line[c];
         if (item.cls !== cls) {
           if (out) out += '</span>';
@@ -280,9 +284,16 @@ TERMINAL_JS = r"""
       }
       if (cls) out += '</span>';
       return out;
-    }).join('\n');
+    });
+    // Drop trailing blank rows so a short session does not fill the box with
+    // empty lines and push the live prompt to the top.
+    while (lines.length > 1 && !lines[lines.length - 1]) lines.pop();
+    return lines.join('\n');
   }
-  function render() { term.innerHTML = htmlOf(); term.scrollTop = term.scrollHeight; }
+  function render() {
+    term.innerHTML = '<div class="ssh-lines">' + htmlOf() + '</div>';
+    term.scrollTop = term.scrollHeight;
+  }
   function send(obj) {
     if (socket && socket.readyState === 1) socket.send(JSON.stringify(obj));
   }
@@ -394,7 +405,7 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
       <button class="btn btn-xs btn-error" type="button" id="ssh-kill">End session</button>
     </div>
   </div>
-  <div class="flex-1 min-h-0 bg-neutral-950 text-neutral-100 rounded p-2 overflow-auto font-mono text-sm ssh-term"
+  <div class="flex-1 min-h-0 bg-neutral-950 text-neutral-100 rounded p-2 overflow-y-auto overflow-x-hidden font-mono text-sm ssh-term"
        id="ssh-screen" aria-label="SSH terminal output"></div>
   <textarea id="ssh-input" class="ssh-input" aria-label="SSH keyboard input" autocomplete="off"
             autocapitalize="off" spellcheck="false"></textarea>
@@ -406,7 +417,8 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
    width of the drawer content, so break out of that centered column. */
 #ssh-terminal-page {{ width: calc(100vw - 5rem); margin-left: calc(50% - (100vw - 5rem) / 2); }}
 @media (max-width: 1023px) {{ #ssh-terminal-page {{ width: 100%; margin-left: 0; }} }}
-.ssh-term {{ line-height: 1.15; white-space: pre; tab-size: 8; }}
+.ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden; }}
+.ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; }}
 .ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
 .ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
 .ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}

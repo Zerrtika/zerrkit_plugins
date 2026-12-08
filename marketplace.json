@@ -84,7 +84,7 @@
       "key": "ssh_toolkit",
       "name": "SSH Toolkit",
       "description": "Browser SSH terminal with saved connections, sessions that survive tab refresh/re-login, terminal key handling for shells and editors, and optional Credentials Toolkit auth sources.",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "zip": "archives/SSHToolkit.zip",
       "platforms": ["windows", "linux", "macos"]
     }
