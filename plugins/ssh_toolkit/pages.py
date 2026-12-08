@@ -427,14 +427,14 @@ TERMINAL_JS = r"""
     render();
   }
   function htmlOf() {
-    const lines = screen.map((line) => {
+    const lines = screen.map((line, r) => {
       let out = '', attr = '';
-      let last = -1;
+      let last = r === cursorRow ? cursorCol : -1;
       for (let c = 0; c < line.length; c++) {
-        if (line[c].ch !== ' ') last = c;
+        if (line[c].ch !== ' ') last = Math.max(last, c);
       }
       for (let c = 0; c <= last; c++) {
-        const item = line[c];
+        const item = line[c] || cell();
         const next = (item.cls ? ' class="' + item.cls + '"' : '') +
                      (item.style ? ' style="' + item.style + '"' : '');
         if (next !== attr) {
@@ -442,15 +442,24 @@ TERMINAL_JS = r"""
           attr = next;
           out += attr ? '<span' + attr + '>' : '';
         }
-        const escaped = item.ch === '&' ? '&amp;' : item.ch === '<' ? '&lt;' : item.ch === '>' ? '&gt;' : item.ch;
-        out += escaped;
+        const ch = item.ch || ' ';
+        const escaped = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch;
+        if (r === cursorRow && c === cursorCol) {
+          // A native-style block cursor. It inherits the cell's colour and
+          // inverts it, blinking via CSS so no repaint is needed to animate.
+          if (attr) { out += '</span>'; attr = ''; }
+          const cursorStyle = item.style
+            ? ' style="' + item.style + ';background:#d0d0d0;color:#000"'
+            : '';
+          out += '<span class="ssh-cursor"' + cursorStyle + '>' + escaped + '</span>';
+        } else out += escaped;
       }
       if (attr) out += '</span>';
       return out;
     });
-    // Drop trailing blank rows so a short session does not fill the box with
-    // empty lines and push the live prompt to the top.
-    while (lines.length > 1 && !lines[lines.length - 1]) lines.pop();
+    // Drop trailing blank rows but keep the cursor's row.
+    while (lines.length > 1 && !lines[lines.length - 1] &&
+           lines.length - 1 !== cursorRow) lines.pop();
     return lines.join('\n');
   }
   let deferredRender = false, renderQueued = false;
@@ -654,6 +663,8 @@ def render_terminal(query: dict[str, list[str]]) -> dict[str, str]:
 /* fitTerminal() sets the width/offset from the drawer's available space. */
 .ssh-term {{ display: flex; flex-direction: column; overflow-x: hidden; }}
 .ssh-lines {{ line-height: 1.15; white-space: pre; tab-size: 8; margin-top: auto; user-select: text; }}
+.ssh-cursor {{ background: #d0d0d0; color: #000; animation: ssh-blink 1.06s step-end infinite; }}
+@keyframes ssh-blink {{ 50% {{ background: transparent; color: inherit; }} }}
 .ssh-term .t-black {{ color: #555; }} .ssh-term .t-red {{ color: #ff6b6b; }}
 .ssh-term .t-green {{ color: #69db7c; }} .ssh-term .t-yellow {{ color: #ffd43b; }}
 .ssh-term .t-blue {{ color: #74c0fc; }} .ssh-term .t-magenta {{ color: #e599f7; }}
