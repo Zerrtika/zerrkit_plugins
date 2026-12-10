@@ -523,18 +523,33 @@ def _spaceship(endpoint: dict[str, Any], ip: str, settings: dict[str, Any]) -> s
         raise RuntimeError("Spaceship API key and secret are not set.")
     base = "https://spaceship.dev/api/v1/dns/records/" + urllib.parse.quote(str(endpoint["domain"]), safe="")
     headers = {"X-API-Key": api_key, "X-API-Secret": api_secret}
+    name = str(endpoint["record"])
+    record_type = str(endpoint["type"]).upper()
     try:
         listing = json.loads(_request(base + "?take=100&skip=0", headers=headers))
-        for record in listing.get("items") or []:
-            if (str(record.get("name") or "").lower() == str(endpoint["record"]).lower()
-                    and str(record.get("type") or "").upper() == endpoint["type"]
-                    and str(record.get("address") or "") == ip):
-                return "unchanged"
     except (RuntimeError, ValueError, TypeError):
-        pass  # a failed lookup must not block the upsert
+        listing = {}  # a failed lookup must not block the upsert
+    matched = [
+        record for record in listing.get("items") or []
+        if (str(record.get("name") or "").lower() == name.lower()
+            and str(record.get("type") or "").upper() == record_type)
+    ]
+    # Spaceship's PUT appends when the same name and type already hold a
+    # different address: the zone then answers with a live and a dead address,
+    # and clients pick between them at random. Delete the stale copies first, so
+    # a sync after an IP change replaces the record instead of adding a second.
+    stale = [
+        {"type": record_type, "name": name, "address": str(record.get("address") or "")}
+        for record in matched
+        if str(record.get("address") or "") != ip
+    ]
+    if stale:
+        _request(base, method="DELETE", headers=headers, body=stale)
+    if len(stale) < len(matched):
+        return "updated" if stale else "unchanged"
     item = {
-        "type": endpoint["type"],
-        "name": endpoint["record"],
+        "type": record_type,
+        "name": name,
         "address": ip,
         "ttl": resolve_ttl(endpoint, settings),
     }
