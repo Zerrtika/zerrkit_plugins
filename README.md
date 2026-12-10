@@ -25,7 +25,7 @@ Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
 | SimpleReverseProxy | 0.0.3 | Windows, macOS, Linux |
 | System Monitor | 0.0.3 | Windows, macOS, Linux |
 | Docker Toolkit | 0.0.19 | Windows, macOS, Linux |
-| Reverse Proxy Toolkit | 0.1.0 | Windows, macOS, Linux |
+| Reverse Proxy Toolkit | 0.1.3 | Windows, macOS, Linux |
 | DDNS Toolkit | 0.0.8 | Windows, macOS, Linux |
 | Networking Toolkit | 0.0.1 | Windows, macOS, Linux |
 | Database Toolkit | 0.0.1 | Windows, macOS, Linux |

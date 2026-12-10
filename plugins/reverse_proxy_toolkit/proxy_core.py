@@ -37,6 +37,10 @@ except OSError:
 STATE_FILE = DATA_DIR / "state.json"
 PROJECTS = DATA_DIR / "projects"
 MANAGED_MARKER = "zerrkit.managed_by: reverse_proxy_toolkit"
+# ACME accounts, certificates and the reverse proxy's own config must not live
+# inside the plugin folder: a marketplace update deletes and replaces it, which
+# used to take the certificate store with it.
+DEFAULT_DATA_ROOT = DATA_DIR / "proxy_data"
 
 
 def _migrate_legacy_data() -> None:
@@ -56,7 +60,61 @@ def _migrate_legacy_data() -> None:
             pass
 
 
+def _merge_tree(source: Path, target: Path) -> None:
+    """Copy files from source into target, never replacing existing ones."""
+    for item in source.rglob("*"):
+        if not item.is_file():
+            continue
+        destination = target / item.relative_to(source)
+        if destination.exists():
+            continue
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, destination)
+        except OSError:
+            continue
+
+
+def _migrate_data_root() -> None:
+    """Move a ``data_root`` stored inside the plugin folder to the runtime dir.
+
+    Older releases defaulted to ``<plugin>/data``. A marketplace update replaces
+    that folder, so the ACME account, certificates and Caddy's stored config were
+    lost on every update. Existing files are carried over once; anything already
+    in the new location wins.
+    """
+    if not STATE_FILE.is_file():
+        return
+    try:
+        stored = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    glob = stored.get("global") if isinstance(stored, dict) else None
+    if not isinstance(glob, dict):
+        return
+    raw = str(glob.get("data_root") or "").strip()
+    if not raw:
+        return
+    root = Path(raw).expanduser()
+    if root == DEFAULT_DATA_ROOT:
+        return
+    try:
+        root.resolve().relative_to(HERE.resolve())
+    except (ValueError, OSError):
+        return  # already outside the plugin folder: leave it alone
+    if root.is_dir():
+        _merge_tree(root, DEFAULT_DATA_ROOT)
+    glob["data_root"] = str(DEFAULT_DATA_ROOT)
+    try:
+        STATE_FILE.write_text(
+            json.dumps(stored, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 _migrate_legacy_data()
+_migrate_data_root()
 
 
 def legacy_files(proxy: str | None = None) -> list[dict[str, str]]:
@@ -166,7 +224,7 @@ def _defaults() -> dict[str, Any]:
         "global": {
             "network": "proxy",
             "email": "",
-            "data_root": str(HERE / "data"),
+            "data_root": str(DEFAULT_DATA_ROOT),
             "auto_deploy": False,
             "deploy_node": "local",
         },
@@ -349,6 +407,15 @@ def validate_global_changes(payload: dict[str, list[str]]) -> dict[str, Any]:
     if not root or len(root) > 500 or "\n" in root or "\x00" in root:
         raise ValueError("Invalid data path.")
     changes["data_root"] = str(Path(root).expanduser().resolve())
+    try:
+        Path(changes["data_root"]).relative_to(HERE.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError(
+            "Use a data path outside the plugin folder: a marketplace update "
+            "replaces that folder and would delete certificates with it."
+        )
     changes["auto_deploy"] = _value(payload, "auto_deploy", "") in {"1", "true", "on", "yes"}
     node = _value(payload, "deploy_node", str(current.get("deploy_node", "local"))).strip().lower()
     if node and node != "local" and not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", node):
