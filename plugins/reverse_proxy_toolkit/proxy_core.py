@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime
+from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -214,6 +215,7 @@ def _defaults() -> dict[str, Any]:
         proxies[key] = {
             "enabled": False,
             "image": meta["image"],
+            "bind_ip": "0.0.0.0",   # published port address: all interfaces
             "plugins": [],          # Caddy xcaddy --with module paths
             "env": {},
             "config": "",
@@ -342,6 +344,41 @@ def _ports_from_form(payload: dict[str, list[str]], current: list[str]) -> list[
     return result
 
 
+def normalize_bind_ip(value: Any) -> str:
+    """Validate the address the published ports bind to.
+
+    An empty value means ``0.0.0.0`` (all interfaces), which is also what older
+    state files without the field get. Only literal IP addresses are accepted:
+    Docker publishes ports on an address, never on a hostname.
+    """
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):  # user pasted an IPv6 literal
+        text = text[1:-1].strip()
+    if not text:
+        return "0.0.0.0"
+    try:
+        return str(ip_address(text))
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid bind IP address: {text[:80]} — use 0.0.0.0 or a host IP such as 10.99.0.2."
+        ) from exc
+
+
+def _port_mapping(mapping: str, bind_ip: str) -> str:
+    """Docker Compose short syntax: ``[ip:]host:container[/proto]``."""
+    address = str(bind_ip or "").strip()
+    if not address or address == "0.0.0.0":
+        return mapping
+    host = f"[{address}]" if ":" in address else address
+    return f"{host}:{mapping}"
+
+
+def port_mappings(changes: dict[str, Any]) -> list[str]:
+    """Published port mappings including the bind IP, for Compose and display."""
+    bind_ip = str(changes.get("bind_ip") or "0.0.0.0")
+    return [_port_mapping(mapping, bind_ip) for mapping in changes["ports"]]
+
+
 def validate_proxy_changes(proxy: str, payload: dict[str, list[str]]) -> dict[str, Any]:
     """Build a fully validated proxy config from form fields."""
     current = state()["proxies"][proxy]
@@ -351,6 +388,10 @@ def validate_proxy_changes(proxy: str, payload: dict[str, list[str]]) -> dict[st
     if not _IMAGE_RE.match(image):
         raise ValueError("Invalid container image name.")
     changes["image"] = image
+
+    changes["bind_ip"] = normalize_bind_ip(
+        _value(payload, "bind_ip", current.get("bind_ip", "0.0.0.0"))
+    )
 
     changes["ports"] = _ports_from_form(payload, current["ports"])
 
@@ -496,7 +537,7 @@ def compose_text(
         lines.append(f"    image: {changes['image']}")
     if changes["ports"]:
         lines.append("    ports:")
-        for mapping in changes["ports"]:
+        for mapping in port_mappings(changes):
             lines.append(f'      - "{mapping}"')
     if changes["env"]:
         lines += ["    env_file:", "      - .env"]

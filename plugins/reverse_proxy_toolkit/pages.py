@@ -214,7 +214,7 @@ def _proxy_script(proxy: str) -> str:
   }
   function collect(form, generate) {
     var fields = {action: 'save', proxy: PROXY};
-    ['image', 'config'].forEach(function (name) {
+    ['image', 'bind_ip', 'config'].forEach(function (name) {
       var el = form.elements[name];
       if (el) fields[name] = el.value;
     });
@@ -405,6 +405,10 @@ def _proxy_script(proxy: str) -> str:
           refreshStatus();
           if (data.config !== undefined && window.zbcProxySetConfig) {
             window.zbcProxySetConfig(data.config);
+          }
+          var ports = document.getElementById('proxy-ports-summary');
+          if (ports && data.ports) {
+            ports.textContent = data.ports.length ? data.ports.join(', ') : 'none';
           }
           var badge = document.getElementById('proxy-enabled-badge');
           if (badge) {
@@ -829,7 +833,8 @@ def render_proxy(proxy: str, query: dict[str, list[str]] | None = None) -> dict[
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-2">'
             '<h3 class="card-title text-base">Deployment</h3>'
             f'<p class="text-sm">Network: <code>{_e(glob["network"])}</code> · Ports: '
-            f'<code>{_e(", ".join(config["ports"]) or "none")}</code></p>'
+            f'<code id="proxy-ports-summary">'
+            f'{_e(", ".join(core.port_mappings(config)) or "none")}</code></p>'
             + node_picker
             + '<ul id="proxy-status-list" class="text-sm list-disc ml-5">'
             + ("".join(f"<li>{_e(line)}</li>" for line in status[:12])
@@ -931,7 +936,13 @@ def render_proxy(proxy: str, query: dict[str, list[str]] | None = None) -> dict[
             '<div class="grid gap-3 md:grid-cols-2">'
             '<label class="form-control"><span class="label-text">Container image</span>'
             f'<input class="input input-bordered" name="image" value="{_e(config["image"])}"></label>'
+            '<label class="form-control"><span class="label-text">Bind IP (host address for published ports)</span>'
+            f'<input class="input input-bordered font-mono" name="bind_ip" spellcheck="false" '
+            f'placeholder="0.0.0.0" value="{_e(config["bind_ip"])}"></label>'
             "</div>"
+            '<p class="text-xs text-base-content/60">0.0.0.0 publishes on all host interfaces. '
+            "Set a host IP such as <code>10.99.0.2</code> to expose the proxy only on that address."
+            "</p>"
             '<div class="mt-3 border-t border-base-300 pt-3">'
             '<span class="label-text">Port selector</span>'
             f'<select class="select select-bordered select-sm" data-port-preset>{preset_options}</select>'
@@ -1019,14 +1030,16 @@ def render_settings(query: dict[str, list[str]] | None = None) -> dict[str, str]
             rows.append(
                 "<tr>"
                 f'<td>{_e(meta["name"])}</td><td>{badge}</td>'
+                f'<td class="font-mono text-xs">{_e(config["bind_ip"])}</td>'
                 f'<td>{len(config["config"].splitlines())} lines</td>'
-                f'<td class="text-xs">{_e(", ".join(config["ports"]) or "—")}</td></tr>'
+                f'<td class="text-xs">{_e(", ".join(core.port_mappings(config)) or "—")}</td></tr>'
             )
         parts.append(
             '<section class="card card-border bg-base-100 mb-4"><div class="card-body gap-3">'
             '<h3 class="card-title text-base">Proxies</h3>'
             '<div class="overflow-x-auto"><table class="table table-sm table-zebra">'
-            "<thead><tr><th>Proxy</th><th>State</th><th>Config</th><th>Ports</th></tr></thead>"
+            "<thead><tr><th>Proxy</th><th>State</th><th>Bind IP</th><th>Config</th>"
+            "<th>Ports</th></tr></thead>"
             f'<tbody>{"".join(rows)}</tbody></table></div>'
             '<div class="flex flex-wrap items-end gap-2">'
             '<label class="form-control"><span class="label-text">Deploy Compose to Docker node</span>'
@@ -1131,6 +1144,8 @@ def api_config(payload: dict[str, list[str]] | None = None) -> dict[str, Any]:
         return _ok(
             message, config=data["proxies"][proxy]["config"],
             enabled=bool(data["proxies"][proxy]["enabled"]),
+            ports=core.port_mappings(changes),
+            bind_ip=changes["bind_ip"],
         )
     except (ValueError, OSError) as exc:
         return _fail(str(exc))
