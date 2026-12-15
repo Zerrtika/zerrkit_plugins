@@ -31,6 +31,16 @@ HTML = b"""<!doctype html><html><head>
 
 class _Page(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+        if self.path.startswith("/favicon.ico") or self.path.startswith("/missing"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        if self.path.startswith("/static/icon.png"):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(b"\x89PNG")
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -154,6 +164,37 @@ class BookmarksPluginTests(unittest.TestCase):
         settings = self.pages.render_settings({})["{{SETTINGS}}"]
         for text in ("Suggested models", "Compile search index", "Save AI settings"):
             self.assertIn(text, settings)
+
+    def test_icon_skips_declared_404_and_uses_only_resolving_icon(self) -> None:
+        core = self.pages.core
+        core._http_client = None
+        server = HTTPServer(("127.0.0.1", 0), _Page)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            # Declared link that returns 404 falls back to the working icon.
+            html_bad = (
+                '<html><head><link rel="icon" href="/missing.ico">'
+                '<link rel="icon" href="/static/icon.png"></head>'
+                "<body>Example</body></html>"
+            )
+            data = core._html_metadata(html_bad, base + "/page", "direct")
+            self.assertEqual(data["icon_type"], "url")
+            self.assertTrue(data["icon"].endswith("/static/icon.png"))
+            # No declared icon and the default /favicon.ico is 404 -> none.
+            data = core._html_metadata(
+                "<html><head><title>X</title></head><body>Example</body></html>",
+                base + "/page", "direct",
+            )
+            self.assertEqual(data["icon_type"], "none")
+            self.assertEqual(data["icon"], "")
+            # The AI path discovers the same working icon from page HTML.
+            kind, value = core._icon_for_url(base + "/page", html_bad)
+            self.assertEqual(kind, "url")
+            self.assertTrue(value.endswith("/static/icon.png"))
+        finally:
+            server.shutdown()
 
     def test_generic_metadata_fetch(self) -> None:
         server = HTTPServer(("127.0.0.1", 0), _Page)

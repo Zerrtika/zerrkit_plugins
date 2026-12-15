@@ -627,6 +627,9 @@ class _MetaParser(HTMLParser):
         self.title = ""
         self.metas: dict[str, list[str]] = {}
         self.icon = ""
+        # Declared icon links ordered by preference: plain icon first, then
+        # shortcut/apple-touch, then any other rel that mentions "icon".
+        self.icons: list[tuple[int, str]] = []
         self.text_parts: list[str] = []
         self._in_title = False
         self._skip_depth = 0
@@ -644,10 +647,18 @@ class _MetaParser(HTMLParser):
             if key and content:
                 self.metas.setdefault(key, []).append(content)
         elif tag == "link":
-            rel = str(values.get("rel") or "").lower()
+            rel = str(values.get("rel") or "").strip().lower()
             href = str(values.get("href") or "").strip()
-            if href and "icon" in rel and not self.icon:
-                self.icon = href
+            if href and "icon" in rel:
+                if not self.icon:
+                    self.icon = href
+                if rel in {"icon", "shortcut icon"}:
+                    priority = 0
+                elif "apple-touch-icon" in rel or "mask-icon" in rel:
+                    priority = 1
+                else:
+                    priority = 2
+                self.icons.append((priority, href))
         elif tag in {"script", "style", "noscript", "template"}:
             self._skip_depth += 1
 
@@ -677,6 +688,79 @@ class _MetaParser(HTMLParser):
     def text(self) -> str:
         return re.sub(r"\s+", " ", " ".join(self.text_parts)).strip()
 
+    def icon_candidates(self) -> list[str]:
+        ordered = sorted(enumerate(self.icons), key=lambda pair: (pair[1][0], pair[0]))
+        return [href for _, (_, href) in ordered]
+
+
+def _icon_available(url: str, timeout: float = 5.0) -> bool:
+    """Report whether an icon URL actually resolves (not a 404 page)."""
+    headers = {
+        "User-Agent": "ZerrtikaHostControlPanel/1.0 (+bookmarks)",
+        "Accept": "image/*,*/*;q=0.8",
+    }
+    for method in ("HEAD", "GET"):
+        request = Request(url, headers=headers, method=method)
+        try:
+            with _open(request, timeout) as response:
+                if method == "GET":
+                    response.read(1)
+                return 200 <= int(getattr(response, "status", 200)) < 400
+        except HTTPError as exc:
+            # Some servers reject HEAD with 403/405; retry with a GET probe.
+            if method == "HEAD" and exc.code in {403, 405, 501}:
+                continue
+            return False
+        except (URLError, TimeoutError, OSError):
+            return False
+    return False
+
+
+def _first_working_icon(candidates: list[str], page_url: str) -> str:
+    """Return the first icon URL that resolves, checking favicon.ico last."""
+    parsed_page = urlparse(page_url)
+    fallback = f"{parsed_page.scheme}://{parsed_page.netloc}/favicon.ico"
+    urls: list[str] = []
+    for raw in candidates:
+        if not raw:
+            continue
+        if raw.startswith("data:image/"):
+            return raw
+        absolute = urljoin(page_url, raw)
+        if urlparse(absolute).scheme in {"http", "https"} and absolute not in urls:
+            urls.append(absolute)
+    if fallback not in urls:
+        urls.append(fallback)
+    for candidate in urls:
+        if _icon_available(candidate):
+            return candidate
+    return ""
+
+
+def _icon_for_url(page_url: str, html_text: str = "") -> tuple[str, str]:
+    """Pick a working icon URL for a page, parsing its HTML when needed."""
+    if not html_text:
+        try:
+            html_text, _ = _http_get(page_url)
+        except (HTTPError, URLError, TimeoutError, OSError):
+            html_text = ""
+    parser = _MetaParser()
+    if html_text:
+        try:
+            parser.feed(html_text)
+            parser.close()
+        except Exception:
+            pass
+    chosen = _first_working_icon(parser.icon_candidates(), page_url)
+    if not chosen:
+        return "none", ""
+    if chosen.startswith("data:image/"):
+        try:
+            return _normalize_icon("file", chosen)
+        except ValueError:
+            return "none", ""
+    return "url", chosen
+
 
 def _html_metadata(html_text: str, url: str, source: str) -> dict[str, Any]:
     parser = _MetaParser()
@@ -700,17 +784,18 @@ def _html_metadata(html_text: str, url: str, source: str) -> dict[str, Any]:
         for value in parser.metas.get(key, []):
             keywords.extend(re.split(r"[,;]", value))
     tags = normalize_tags(keywords)[:8]
-    icon = parser.icon or (urlparse(url).scheme + "://" + str(urlparse(url).netloc) + "/favicon.ico")
+    icon_candidates = parser.icon_candidates()
     icon_type, icon_value = "url", ""
-    if icon.startswith("data:image/"):
+    chosen = _first_working_icon(icon_candidates, url)
+    if chosen.startswith("data:image/"):
         try:
-            icon_type, icon_value = _normalize_icon("file", icon)
+            icon_type, icon_value = _normalize_icon("file", chosen)
         except ValueError:
             icon_type, icon_value = "none", ""
+    elif chosen:
+        icon_value = chosen
     else:
-        absolute = urljoin(url, icon)
-        if urlparse(absolute).scheme in {"http", "https"}:
-            icon_value = absolute
+        icon_type = "none"
     return {
         "url": url,
         "title": _clean(title, MAX_TITLE),
@@ -1009,10 +1094,11 @@ def ai_fetch(url: str) -> dict[str, Any]:
     )
     if data is None:
         return {"ok": False, "error": error}
+    icon_type, icon_value = _icon_for_url(target)
     data.update({
         "url": target,
-        "icon_type": "url",
-        "icon": urlparse(target).scheme + "://" + str(urlparse(target).netloc) + "/favicon.ico",
+        "icon_type": icon_type,
+        "icon": icon_value,
         "source": "ai",
     })
     response: dict[str, Any] = {

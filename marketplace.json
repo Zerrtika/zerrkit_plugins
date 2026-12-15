@@ -84,7 +84,7 @@
       "key": "bookmarks",
       "name": "Bookmarks",
       "description": "Save important links with relevant metadata: URL, title, description, tags and an icon, with generic or AI metadata fetch, optional Spider scraping, tag filters and a compiled search index.",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "zip": "archives/Bookmarks.zip",
       "platforms": ["windows", "linux", "macos"]
     },
