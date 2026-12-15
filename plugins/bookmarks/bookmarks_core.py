@@ -46,6 +46,9 @@ MAX_TITLE = 200
 MAX_DESCRIPTION = 2000
 MAX_TAGS = 24
 MAX_TAG = 32
+MAX_CATEGORY = 40
+MAX_CATEGORIES = 24
+INDEX_VERSION = 2
 MAX_ICON = 300_000
 MAX_HTML_BYTES = 1_500_000
 MAX_AI_CHARS = 12_000
@@ -181,6 +184,13 @@ def normalize_tags(value: Any) -> list[str]:
     return tags
 
 
+def normalize_category(value: Any) -> str:
+    """Normalize one optional category label (blank means uncategorized)."""
+    text = re.sub(r"\s+", " ", str(value or "").strip())
+    text = text.strip(" \t\r\n'\"`")
+    return text[:MAX_CATEGORY]
+
+
 def validate_url(value: Any) -> str:
     text = _clean(value, MAX_URL + 1)
     if not text:
@@ -247,6 +257,7 @@ def _normalize_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
     title = _clean(raw.get("title"), MAX_TITLE) or host_label(url)
     description = _clean(raw.get("description"), MAX_DESCRIPTION)
     tags = normalize_tags(raw.get("tags"))
+    category = normalize_category(raw.get("category"))
     try:
         icon_type, icon = _normalize_icon(raw.get("icon_type"), raw.get("icon"))
     except ValueError:
@@ -258,6 +269,7 @@ def _normalize_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
         "url": url,
         "title": title,
         "description": description,
+        "category": category,
         "tags": tags,
         "icon_type": icon_type,
         "icon": icon,
@@ -305,12 +317,31 @@ def validate(payload: dict[str, Any], *, previous: str = "") -> dict[str, Any]:
         existing = next((item for item in entries if item["id"] == previous), None)
         if existing is None:
             raise ValueError("That bookmark no longer exists.")
+    proposed = normalize_category(payload.get("category"))
+    category = proposed
+    current_category = str(existing.get("category") or "") if existing else ""
+    if proposed and current_category and proposed.casefold() == current_category.casefold():
+        category = current_category
+    elif proposed:
+        other_entries = [
+            item for item in entries
+            if existing is None or item["id"] != existing["id"]
+        ]
+        known = {label for label, _ in all_categories(other_entries)}
+        match = next((label for label in known if label.casefold() == proposed.casefold()), "")
+        if match:
+            category = match
+        elif len(known) >= MAX_CATEGORIES:
+            raise ValueError(
+                f"Category limit reached ({MAX_CATEGORIES}). Reuse an existing category or remove one."
+            )
     created = str(existing["created_at"]) if existing else now()
     return {
         "id": existing["id"] if existing else secrets.token_hex(8),
         "url": url,
         "title": title,
         "description": description,
+        "category": category,
         "tags": tags,
         "icon_type": icon_type,
         "icon": icon,
@@ -359,6 +390,42 @@ def all_tags() -> list[tuple[str, int]]:
     return sorted(counts.values(), key=lambda item: item[0].casefold())
 
 
+def all_categories(entries: list[dict[str, Any]] | None = None) -> list[tuple[str, int]]:
+    counts: dict[str, tuple[str, int]] = {}
+    items = load_bookmarks() if entries is None else entries
+    for entry in items:
+        label = str(entry.get("category") or "").strip()
+        if not label:
+            continue
+        key = label.casefold()
+        existing_label, count = counts.get(key, (label, 0))
+        counts[key] = (existing_label, count + 1)
+    return sorted(counts.values(), key=lambda item: item[0].casefold())
+
+
+def resolve_ai_category(
+    value: Any, entries: list[dict[str, Any]] | None = None
+) -> tuple[str, str]:
+    """Map an AI-proposed category to an existing one or create a new one.
+
+    Returns ``(category, warning)``. When the category cap is reached the
+    bookmark is left uncategorized rather than growing the list further.
+    """
+    items = load_bookmarks() if entries is None else entries
+    proposed = normalize_category(value)
+    if not proposed:
+        return "", ""
+    labels = [label for label, _ in all_categories(items)]
+    for label in labels:
+        if label.casefold() == proposed.casefold():
+            return label, ""
+    if len(labels) >= MAX_CATEGORIES:
+        return "", (
+            f"Category limit reached ({MAX_CATEGORIES}); bookmark left uncategorized."
+        )
+    return proposed, ""
+
+
 def sort_entries(entries: list[dict[str, Any]], sort: str, direction: str) -> list[dict[str, Any]]:
     key_name = sort if sort in SORTS else "updated"
     reverse = str(direction or "desc").lower() != "asc"
@@ -391,6 +458,7 @@ def _doc_scores(entry: dict[str, Any]) -> dict[str, int]:
             scores[token] = scores.get(token, 0) + weight
 
     add(entry["title"], 5)
+    add(str(entry.get("category") or ""), 4)
     add(" ".join(entry["tags"]), 4)
     add(entry["description"], 2)
     add(entry["url"], 1)
@@ -405,12 +473,13 @@ def build_index(entries: list[dict[str, Any]]) -> dict[str, Any]:
         docs[entry["id"]] = {
             "title": entry["title"],
             "url": entry["url"],
+            "category": str(entry.get("category") or ""),
             "tags": entry["tags"],
         }
         for token, score in _doc_scores(entry).items():
             terms.setdefault(token, {})[entry["id"]] = score
     return {
-        "version": 1,
+        "version": INDEX_VERSION,
         "built_at": now(),
         "count": len(entries),
         "ids": sorted(docs),
@@ -445,7 +514,10 @@ def compile_index(entries: list[dict[str, Any]] | None = None) -> dict[str, Any]
 def ensure_index(entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     items = load_bookmarks() if entries is None else entries
     index = load_index()
-    if sorted(index.get("ids") or []) != sorted(item["id"] for item in items):
+    if (
+        index.get("version") != INDEX_VERSION
+        or sorted(index.get("ids") or []) != sorted(item["id"] for item in items)
+    ):
         compile_index(items)
         index = load_index()
     return index
@@ -904,7 +976,11 @@ AI_SYSTEM_PROMPT = (
     "and nothing else, with exactly these keys: "
     '"title" (string, at most 120 characters, the page title without a site-name suffix), '
     '"description" (string, one or two sentences, at most 280 characters, what the page is about), '
-    '"tags" (array of 3 to 6 short lowercase tags, no # symbol, useful for filtering). '
+    '"tags" (array of 3 to 6 short lowercase tags, no # symbol, useful for filtering), '
+    '"category" (string, at most 40 characters, one short broad category such as '
+    '"Developer Tools", "Hosting" or "Learning": prefer the single best match from the '
+    "existing categories listed by the user; if none fits, propose a new broad category "
+    "rather than a near-duplicate or a very narrow one). "
     "Use only facts present in the page content. Do not invent authors, dates or claims. "
     "Do not include an icon."
 )
@@ -936,9 +1012,20 @@ def _parse_ai_payload(text: str) -> dict[str, Any] | None:
     tags = normalize_tags(
         payload.get("tags") or payload.get("keywords") or payload.get("Tags")
     )[:6]
+    category = normalize_category(
+        payload.get("category")
+        or payload.get("Category")
+        or payload.get("group")
+        or payload.get("Group")
+    )
     if not title and not description:
         return None
-    return {"title": title, "description": description, "tags": tags}
+    return {
+        "title": title,
+        "description": description,
+        "tags": tags,
+        "category": category,
+    }
 
 
 def _completion_parts(raw: bytes) -> tuple[str, str, str] | None:
@@ -1085,8 +1172,12 @@ def ai_fetch(url: str) -> dict[str, Any]:
     if not content.strip():
         suffix = f" ({warning})" if warning else ""
         return {"ok": False, "error": "Could not read any text from that page" + suffix + "."}
+    entries = load_bookmarks()
+    labels = [label for label, _ in all_categories(entries)]
+    existing_categories = ", ".join(labels) if labels else "(none yet)"
     prompt = (
-        "URL: " + target + "\n\n"
+        "URL: " + target + "\n"
+        "Existing categories: " + existing_categories + "\n\n"
         "Page content (truncated):\n" + content[:MAX_AI_CHARS]
     )
     data, error = _chat_completion(
@@ -1095,17 +1186,20 @@ def ai_fetch(url: str) -> dict[str, Any]:
     if data is None:
         return {"ok": False, "error": error}
     icon_type, icon_value = _icon_for_url(target)
+    category, category_warning = resolve_ai_category(data.get("category"), entries)
     data.update({
         "url": target,
+        "category": category,
         "icon_type": icon_type,
         "icon": icon_value,
         "source": "ai",
     })
+    warnings = [item for item in (warning, category_warning) if item]
     response: dict[str, Any] = {
         "ok": True, "data": data, "model": state["ai_model"], "page_source": source,
     }
-    if warning:
-        response["warning"] = warning
+    if warnings:
+        response["warning"] = " ".join(warnings)
     return response
 
 

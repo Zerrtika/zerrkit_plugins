@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = REPO / "plugins" / "bookmarks"
+UNCATEGORIZED_FILTER = "__uncategorized__"
 
 HTML = b"""<!doctype html><html><head>
 <title>Example Article - Site</title>
@@ -138,6 +139,131 @@ class BookmarksPluginTests(unittest.TestCase):
         deleted = self.pages.api_bookmarks({"action": ["delete"], "id": [bookmark_id]})
         self.assertTrue(deleted["ok"])
         self.assertEqual(self.pages.api_bookmarks({"action": ["list"]})["bookmarks"], [])
+
+    def test_categories_save_filter_and_ai_resolution(self) -> None:
+        first = self.pages.api_bookmarks({
+            "action": ["save"], "id": [""], "url": ["https://example.com/a"],
+            "title": ["Alpha"], "description": [""], "tags": ["docs"],
+            "category": ["Developer Tools"], "icon_type": ["none"], "icon": [""],
+        })
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(first["bookmark"]["category"], "Developer Tools")
+        second = self.pages.api_bookmarks({
+            "action": ["save"], "id": [""], "url": ["https://example.com/b"],
+            "title": ["Beta"], "description": [""], "tags": ["docs"],
+            "category": ["developer tools"], "icon_type": ["none"], "icon": [""],
+        })
+        self.assertTrue(second["ok"], second)
+        # An existing category is reused case-insensitively.
+        self.assertEqual(second["bookmark"]["category"], "Developer Tools")
+        plain = self.pages.api_bookmarks({
+            "action": ["save"], "id": [""], "url": ["https://example.com/c"],
+            "title": ["Gamma"], "description": [""], "tags": ["docs"],
+            "icon_type": ["none"], "icon": [""],
+        })
+        self.assertTrue(plain["ok"], plain)
+        self.assertEqual(plain["bookmark"]["category"], "")
+
+        by_category = self.pages.api_bookmarks({
+            "action": ["list"], "category": ["Developer Tools"],
+        })
+        self.assertEqual(
+            sorted(item["title"] for item in by_category["bookmarks"]),
+            ["Alpha", "Beta"],
+        )
+        uncategorized = self.pages.api_bookmarks({
+            "action": ["list"], "category": [UNCATEGORIZED_FILTER],
+        })
+        self.assertEqual([item["title"] for item in uncategorized["bookmarks"]], ["Gamma"])
+
+        page = self.pages.render_list({
+            "q": [], "tag": [], "sort": ["updated"], "dir": ["desc"],
+            "category": ["Developer Tools"],
+        })["{{BOOKMARKS}}"]
+        self.assertIn('id="bm-filter-category" name="category"', page)
+        self.assertIn('id="bm-category" list="bm-category-list"', page)
+        self.assertIn('Developer Tools (2)', page)
+        self.assertIn('Uncategorized (1)', page)
+        self.assertIn("2 of 3 bookmarks", page)
+        self.assertNotIn("Gamma", page)
+        uncat_page = self.pages.render_list({
+            "q": [], "tag": [], "sort": ["updated"], "dir": ["desc"],
+            "category": [UNCATEGORIZED_FILTER],
+        })["{{BOOKMARKS}}"]
+        self.assertIn("in Uncategorized", uncat_page)
+        self.assertNotIn("Alpha", uncat_page)
+
+        core = self.pages.core
+        parsed = core._parse_ai_payload(
+            '{"title": "Example", "description": "Summary.", '
+            '"tags": ["a"], "category": "Hosting"}'
+        )
+        self.assertEqual(parsed["category"], "Hosting")
+        entries = core.load_bookmarks()
+        self.assertEqual(core.resolve_ai_category("developer tools", entries), ("Developer Tools", ""))
+        self.assertEqual(core.resolve_ai_category("Hosting", entries), ("Hosting", ""))
+        full = [{"category": f"Category {index}"} for index in range(core.MAX_CATEGORIES)]
+        reused, warning = core.resolve_ai_category("category 3", full)
+        self.assertEqual((reused, warning), ("Category 3", ""))
+        capped, warning = core.resolve_ai_category("Brand New", full)
+        self.assertEqual(capped, "")
+        self.assertIn("limit", warning.lower())
+
+    def test_manual_category_limit(self) -> None:
+        core = self.pages.core
+        for index in range(core.MAX_CATEGORIES):
+            core.upsert({
+                "url": f"https://example.com/{index}", "title": f"B{index}",
+                "description": "", "tags": "", "category": f"Cat {index}",
+                "icon_type": "none", "icon": "",
+            })
+        with self.assertRaises(ValueError):
+            core.upsert({
+                "url": "https://example.com/extra", "title": "Extra",
+                "description": "", "tags": "", "category": "Cat new",
+                "icon_type": "none", "icon": "",
+            })
+        # Existing categories still work, with canonical casing.
+        entry = core.upsert({
+            "url": "https://example.com/extra", "title": "Extra",
+            "description": "", "tags": "", "category": "cat 1",
+            "icon_type": "none", "icon": "",
+        })
+        self.assertEqual(entry["category"], "Cat 1")
+
+    def test_ai_fetch_prompt_and_category_assignment(self) -> None:
+        core = self.pages.core
+        core.load_settings = lambda: {
+            "ai_provider": "openrouter", "ai_model": "test-model", "use_spider": False,
+        }
+        core.ai_provider_state = lambda provider: {
+            "provider": provider, "label": "OpenRouter", "base_url": "https://ai.example/v1",
+            "has_key": True, "masked_key": "***", "pricing": True,
+        }
+        core.ai_key = lambda provider: "test-key"
+        core._page_text_for_ai = lambda url, use_spider: ("page text", "direct", "")
+        core._icon_for_url = lambda url: ("none", "")
+        prompts = []
+
+        def fake_chat(base_url, key, model, prompt):
+            prompts.append(prompt)
+            return {
+                "title": "Example", "description": "A page.", "tags": ["docs"],
+                "category": "Hosting",
+            }, ""
+
+        core._chat_completion = fake_chat
+        first = core.ai_fetch("https://example.com/a")
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(first["data"]["category"], "Hosting")
+        self.assertIn("Existing categories: (none yet)", prompts[0])
+        # Saving the bookmark makes its new category available to the next fetch.
+        data = dict(first["data"])
+        core.upsert(data)
+        second = core.ai_fetch("https://example.com/b")
+        self.assertTrue(second["ok"], second)
+        self.assertEqual(second["data"]["category"], "Hosting")
+        self.assertIn("Existing categories: Hosting", prompts[1])
 
     def test_rejects_bad_url_and_icon(self) -> None:
         bad_url = self.pages.api_bookmarks({

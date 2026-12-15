@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+UNCATEGORIZED_FILTER = "__uncategorized__"
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 _spec = importlib.util.spec_from_file_location("zbc_bookmarks_core", HERE / "bookmarks_core.py")
@@ -67,6 +68,11 @@ def _icon_html(entry: dict[str, Any]) -> str:
 
 def _bookmark_card(entry: dict[str, Any]) -> str:
     bookmark_id = _e(entry["id"])
+    category = str(entry.get("category") or "")
+    category_badge = (
+        f'<span class="badge badge-soft badge-primary">{_e(category)}</span>'
+        if category else ""
+    )
     tags = "".join(
         f'<span class="badge badge-soft badge-ghost">{_e(tag)}</span>'
         for tag in entry["tags"]
@@ -88,7 +94,7 @@ def _bookmark_card(entry: dict[str, Any]) -> str:
                  rel="noopener noreferrer">{_e(entry["title"])}</a>
             </h3>
             <p class="break-all text-xs text-base-content/60">{_e(entry["url"])}</p>
-            <div class="mt-1 flex flex-wrap gap-1">{tags}</div>
+            <div class="mt-1 flex flex-wrap gap-1">{category_badge}{tags}</div>
           </div>
           <div class="flex shrink-0 flex-wrap gap-1">
             <button type="button" class="btn btn-xs" data-bookmark-edit="{bookmark_id}">Edit</button>
@@ -192,6 +198,7 @@ _LIST_SCRIPT = """
   function fill(data) {
     if (data.title) $('bm-title').value = data.title;
     if (data.description !== undefined) $('bm-description').value = data.description || '';
+    if (data.category !== undefined) $('bm-category').value = data.category || '';
     if (data.tags) $('bm-tags').value = Array.isArray(data.tags) ? data.tags.join(', ') : data.tags;
     if (data.icon_type) {
       $('bm-icon-type').value = data.icon_type;
@@ -204,6 +211,7 @@ _LIST_SCRIPT = """
     $('bm-url').value = '';
     $('bm-title').value = '';
     $('bm-description').value = '';
+    $('bm-category').value = '';
     $('bm-tags').value = '';
     $('bm-icon-type').value = 'none';
     $('bm-icon').value = '';
@@ -270,6 +278,7 @@ _LIST_SCRIPT = """
       url: $('bm-url').value,
       title: $('bm-title').value,
       description: $('bm-description').value,
+      category: $('bm-category').value,
       tags: $('bm-tags').value,
       icon_type: $('bm-icon-type').value,
       icon: $('bm-icon').value
@@ -290,6 +299,7 @@ _LIST_SCRIPT = """
       $('bm-url').value = item.url;
       $('bm-title').value = item.title;
       $('bm-description').value = item.description;
+      $('bm-category').value = item.category || '';
       $('bm-tags').value = item.tags.join(', ');
       $('bm-icon-type').value = item.icon_type;
       $('bm-icon').value = item.icon;
@@ -307,7 +317,7 @@ _LIST_SCRIPT = """
       if (result.ok) location.reload();
     });
   });
-  ['bm-sort', 'bm-dir'].forEach(function (id) {
+  ['bm-sort', 'bm-dir', 'bm-filter-category'].forEach(function (id) {
     const element = $(id);
     if (element) element.addEventListener('change', function () { $('bm-filter-form').submit(); });
   });
@@ -328,6 +338,7 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
     sort = _field(query, "sort", "updated")
     direction = _field(query, "dir", "desc")
     selected_tags = [str(tag).strip() for tag in (query.get("tag") or []) if str(tag).strip()]
+    selected_category = _field(query, "category").strip()
 
     filtered = entries
     if selected_tags:
@@ -336,6 +347,15 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
             entry for entry in filtered
             if required <= {tag.casefold() for tag in entry["tags"]}
         ]
+    if selected_category:
+        if selected_category == UNCATEGORIZED_FILTER:
+            filtered = [entry for entry in filtered if not entry.get("category")]
+        else:
+            wanted = selected_category.casefold()
+            filtered = [
+                entry for entry in filtered
+                if str(entry.get("category") or "").casefold() == wanted
+            ]
     if q:
         order = core.search(q, filtered, index)
         lookup = {entry["id"]: entry for entry in filtered}
@@ -375,18 +395,47 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
         for value, label in (("desc", "Descending"), ("asc", "Ascending"))
     )
 
+    categories = core.all_categories(entries)
+    uncategorized = sum(1 for entry in entries if not entry.get("category"))
+    category_choices = ['<option value="">All categories</option>']
+    for label, count in categories:
+        selected = (
+            " selected"
+            if selected_category
+            and selected_category != UNCATEGORIZED_FILTER
+            and selected_category.casefold() == label.casefold()
+            else ""
+        )
+        category_choices.append(
+            f'<option value="{_e(label)}"{selected}>{_e(label)} ({count})</option>'
+        )
+    if uncategorized:
+        selected = " selected" if selected_category == UNCATEGORIZED_FILTER else ""
+        category_choices.append(
+            f'<option value="{UNCATEGORIZED_FILTER}"{selected}>Uncategorized ({uncategorized})</option>'
+        )
+    category_options = "".join(category_choices)
+    category_datalist = "".join(
+        f'<option value="{_e(label)}"></option>' for label, _ in categories
+    )
+
     if not entries:
         cards = (
             '<p class="text-sm opacity-70">No bookmarks yet. Use New bookmark to add the first one.</p>'
         )
     elif not filtered:
-        cards = '<p class="text-sm opacity-70">No bookmarks match this search or tag filter.</p>'
+        cards = '<p class="text-sm opacity-70">No bookmarks match this search, category or tag filter.</p>'
     else:
         cards = "".join(_bookmark_card(entry) for entry in filtered)
 
     summary = f"{len(filtered)} of {len(entries)} bookmarks"
     if q:
         summary += f' matching "{q}"'
+    if selected_category:
+        if selected_category == UNCATEGORIZED_FILTER:
+            summary += " in Uncategorized"
+        else:
+            summary += f' in category "{selected_category}"'
     if selected_tags:
         summary += " with tags " + ", ".join(selected_tags)
 
@@ -412,6 +461,10 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
             <span class="label-text">Search</span>
             <input class="input input-sm w-full" type="search" name="q" value="{_e(q)}"
                    placeholder="Title, description, URL or tag">
+          </label>
+          <label class="form-control">
+            <span class="label-text">Category</span>
+            <select class="select select-sm w-full" id="bm-filter-category" name="category">{category_options}</select>
           </label>
           <label class="form-control">
             <span class="label-text">Sort by</span>
@@ -464,6 +517,13 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
             <span class="label-text">Short description</span>
             <textarea class="textarea textarea-bordered w-full" id="bm-description" rows="3"
                       maxlength="2000" placeholder="What this link is about"></textarea>
+          </label>
+          <label class="form-control">
+            <span class="label-text">Category</span>
+            <input class="input input-sm w-full" id="bm-category" list="bm-category-list"
+                   maxlength="40" placeholder="e.g. Developer Tools">
+            <datalist id="bm-category-list">{category_datalist}</datalist>
+            <span class="label-text-alt">Optional. AI fetch picks the closest existing category or proposes a new one (max {core.MAX_CATEGORIES}).</span>
           </label>
           <label class="form-control">
             <span class="label-text">Tags (comma-separated, used for filtering and search)</span>
@@ -776,8 +836,8 @@ def render_settings(query: dict[str, list[str]]) -> dict[str, str]:
       <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
         <h3 class="text-sm font-semibold">Suggested models and approximate cost</h3>
         <p class="mb-2 text-xs text-base-content/60">
-          The AI fetch sends the page text once and asks for a title, description and
-          3\u20136 tags. Prices are per million tokens from the AI Manager.
+          The AI fetch sends the page text once and asks for a title, description,
+          3\u20136 tags and a category. Prices are per million tokens from the AI Manager.
         </p>
         {_suggestion_rows(suggestions)}
         <p class="mt-2 text-xs text-base-content/60">{_e(estimate_note)}</p>
@@ -841,6 +901,16 @@ def api_bookmarks(query: dict[str, list[str]] | None) -> dict[str, Any]:
                 entry for entry in filtered
                 if required <= {tag.casefold() for tag in entry["tags"]}
             ]
+        category = _field(query, "category").strip()
+        if category:
+            if category == UNCATEGORIZED_FILTER:
+                filtered = [entry for entry in filtered if not entry.get("category")]
+            else:
+                wanted = category.casefold()
+                filtered = [
+                    entry for entry in filtered
+                    if str(entry.get("category") or "").casefold() == wanted
+                ]
         text = _field(query, "q").strip()
         if text:
             order = core.search(text, filtered, index)
@@ -862,6 +932,7 @@ def api_bookmarks(query: dict[str, list[str]] | None) -> dict[str, Any]:
                 "url": _field(query, "url"),
                 "title": _field(query, "title"),
                 "description": _field(query, "description"),
+                "category": _field(query, "category"),
                 "tags": _field(query, "tags"),
                 "icon_type": _field(query, "icon_type", "none"),
                 "icon": query.get("icon", [""])[0] if query else "",

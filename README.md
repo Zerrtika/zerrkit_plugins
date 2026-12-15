@@ -31,7 +31,7 @@ Credentials Toolkit, Bookmarks, Wiki, SSH Toolkit and the optional Windows toolk
 | Database Toolkit | 0.0.1 | Windows, macOS, Linux |
 | Firewall Toolkit | 0.0.1 | Linux only |
 | Credentials Toolkit | 0.1.0 | Windows, macOS, Linux |
-| Bookmarks | 0.1.2 | Windows, macOS, Linux |
+| Bookmarks | 0.1.3 | Windows, macOS, Linux |
 | Wiki | 0.1.0 | Windows, macOS, Linux |
 | SSH Toolkit | 0.2.1 | Windows, macOS, Linux |
 | Win11GamingToolkit | 0.0.2 | Windows only |
