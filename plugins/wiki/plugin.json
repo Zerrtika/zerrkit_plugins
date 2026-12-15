@@ -1,0 +1,47 @@
+{
+  "key": "wiki",
+  "name": "Wiki",
+  "description": "Wiki/Documentation management plugin featuring markdown editor.",
+  "version": "0.1.0",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "" },
+    "linux": { "launcher": "" },
+    "macos": { "launcher": "" }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "hooks": {
+    "sidebar": {
+      "template": "sidebar.html",
+      "order": 0
+    }
+  },
+  "pages": {
+    "pages": {
+      "path": "/wiki/pages",
+      "title": "Wiki · Pages",
+      "kind": "html",
+      "template": "pages.html",
+      "handler": "render_pages"
+    },
+    "settings": {
+      "path": "/wiki/settings",
+      "title": "Wiki · Settings",
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
+    "api": {
+      "path": "/api/wiki",
+      "title": "Wiki actions",
+      "kind": "json",
+      "handler": "api_wiki"
+    }
+  }
+}

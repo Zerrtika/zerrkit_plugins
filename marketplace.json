@@ -81,6 +81,22 @@
       "platforms": ["windows", "linux", "macos"]
     },
     {
+      "key": "bookmarks",
+      "name": "Bookmarks",
+      "description": "Save important links with relevant metadata: URL, title, description, tags and an icon, with generic or AI metadata fetch, optional Spider scraping, tag filters and a compiled search index.",
+      "version": "0.1.0",
+      "zip": "archives/Bookmarks.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
+      "key": "wiki",
+      "name": "Wiki",
+      "description": "Wiki/Documentation management plugin featuring a markdown editor with live preview, AI-assisted editing with per-run prompts, local or S3-compatible storage and a compiled search index.",
+      "version": "0.1.0",
+      "zip": "archives/Wiki.zip",
+      "platforms": ["windows", "linux", "macos"]
+    },
+    {
       "key": "ssh_toolkit",
       "name": "SSH Toolkit",
       "description": "Low-latency browser SSH terminal in a 75% container with tabs for multiple sessions, per-connection shell, ANSI/256/truecolor output, scrollback, blinking block cursor and live position, theme settings, correct cursor redraw, fish terminal-query compatibility and selectable output.",

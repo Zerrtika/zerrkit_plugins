@@ -1,0 +1,28 @@
+        <li>
+          <details data-wiki-menu>
+            <summary title="Wiki">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                   stroke-linejoin="round" stroke-linecap="round" stroke-width="2"
+                   fill="none" stroke="currentColor" class="my-1.5 inline-block size-4">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+              <span class="is-drawer-close:hidden">Wiki</span>
+            </summary>
+            <ul>
+              <li><a href="/wiki/pages"><span class="is-drawer-close:hidden">Pages</span></a></li>
+              <li><a href="/wiki/settings"><span class="is-drawer-close:hidden">Settings</span></a></li>
+            </ul>
+          </details>
+        </li>
+        <script>
+          (function () {
+            const menu = document.querySelector('[data-wiki-menu]');
+            if (!menu) return;
+            menu.querySelectorAll('a[href]').forEach(function (link) {
+              if (link.pathname !== location.pathname) return;
+              link.classList.add('menu-active');
+              menu.open = true;
+            });
+          })();
+        </script>

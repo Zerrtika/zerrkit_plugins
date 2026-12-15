@@ -1,0 +1,46 @@
+{
+  "key": "bookmarks",
+  "name": "Bookmarks",
+  "description": "Save important links with relevant metadata: URL, title, description, tags and an icon, with metadata fetch (and optional AI metadata), tag filters and a compiled search index.",
+  "version": "0.1.0",
+  "author": "Zerrtika",
+  "platforms": {
+    "windows": { "launcher": "" },
+    "linux": { "launcher": "" },
+    "macos": { "launcher": "" }
+  },
+  "requirements": [],
+  "type": "widget",
+  "host": "127.0.0.1",
+  "port": 0,
+  "start_timeout": 12,
+  "config": {},
+  "show_json_config": false,
+  "hooks": {
+    "sidebar": {
+      "template": "sidebar.html"
+    }
+  },
+  "pages": {
+    "list": {
+      "path": "/bookmarks/list",
+      "title": "Bookmarks · List",
+      "kind": "html",
+      "template": "list.html",
+      "handler": "render_list"
+    },
+    "settings": {
+      "path": "/bookmarks/settings",
+      "title": "Bookmarks · Settings",
+      "kind": "html",
+      "template": "settings.html",
+      "handler": "render_settings"
+    },
+    "api": {
+      "path": "/api/bookmarks",
+      "title": "Bookmarks actions",
+      "kind": "json",
+      "handler": "api_bookmarks"
+    }
+  }
+}

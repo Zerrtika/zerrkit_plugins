@@ -1,0 +1,27 @@
+        <li>
+          <details data-bookmarks-menu>
+            <summary title="Bookmarks">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+                   stroke-linejoin="round" stroke-linecap="round" stroke-width="2"
+                   fill="none" stroke="currentColor" class="my-1.5 inline-block size-4">
+                <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"></path>
+              </svg>
+              <span class="is-drawer-close:hidden">Bookmarks</span>
+            </summary>
+            <ul>
+              <li><a href="/bookmarks/list"><span class="is-drawer-close:hidden">List</span></a></li>
+              <li><a href="/bookmarks/settings"><span class="is-drawer-close:hidden">Settings</span></a></li>
+            </ul>
+          </details>
+        </li>
+        <script>
+          (function () {
+            const menu = document.querySelector('[data-bookmarks-menu]');
+            if (!menu) return;
+            menu.querySelectorAll('a[href]').forEach(function (link) {
+              if (link.pathname !== location.pathname) return;
+              link.classList.add('menu-active');
+              menu.open = true;
+            });
+          })();
+        </script>

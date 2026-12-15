@@ -7,7 +7,7 @@ sources and ready-to-install archives shown on the toolkit's
 `/plugins/marketplace` page. Nothing is built in, so this is where
 SimpleReverseProxy, System Monitor, Docker Toolkit, Reverse Proxy Toolkit,
 DDNS Toolkit, Networking Toolkit, Database Toolkit, Linux-only Firewall Toolkit,
-Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
+Credentials Toolkit, Bookmarks, Wiki, SSH Toolkit and the optional Windows toolkit
 (Win11GamingToolkit) live.
 
 ## What is here
@@ -31,6 +31,8 @@ Credentials Toolkit, SSH Toolkit and the optional Windows toolkit
 | Database Toolkit | 0.0.1 | Windows, macOS, Linux |
 | Firewall Toolkit | 0.0.1 | Linux only |
 | Credentials Toolkit | 0.1.0 | Windows, macOS, Linux |
+| Bookmarks | 0.1.0 | Windows, macOS, Linux |
+| Wiki | 0.1.0 | Windows, macOS, Linux |
 | SSH Toolkit | 0.2.1 | Windows, macOS, Linux |
 | Win11GamingToolkit | 0.0.2 | Windows only |
 
