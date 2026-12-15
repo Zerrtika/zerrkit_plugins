@@ -2,7 +2,7 @@
   "key": "bookmarks",
   "name": "Bookmarks",
   "description": "Save important links with relevant metadata: URL, title, description, tags and an icon, with metadata fetch (and optional AI metadata), tag filters and a compiled search index.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Zerrtika",
   "platforms": {
     "windows": { "launcher": "" },

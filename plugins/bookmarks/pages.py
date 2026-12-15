@@ -129,10 +129,25 @@ _LIST_SCRIPT = """
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
+  const dialog = $('bm-dialog');
+  const defaultFetchStatus = $('bm-fetch-status') ? $('bm-fetch-status').textContent : '';
   const notify = (message, bad) => {
     if (window.zbcToast) { window.zbcToast(message, bad ? 'error' : 'success'); return; }
     alert(message);
   };
+  function openDialog() {
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
+  }
+  function closeDialog() {
+    if (!dialog) return;
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+  }
   async function api(fields) {
     const response = await fetch('/api/bookmarks', {
       method: 'POST',
@@ -194,7 +209,7 @@ _LIST_SCRIPT = """
     $('bm-icon').value = '';
     $('bm-icon-file').value = '';
     $('bm-form-title').textContent = 'New bookmark';
-    $('bm-fetch-status').textContent = '';
+    $('bm-fetch-status').textContent = defaultFetchStatus;
     syncIconField();
   }
   async function fetchData(action, label) {
@@ -233,6 +248,14 @@ _LIST_SCRIPT = """
     };
     reader.readAsDataURL(file);
   });
+  $('bm-new').addEventListener('click', function () {
+    clearForm();
+    openDialog();
+    $('bm-url').focus();
+  });
+  document.querySelectorAll('[data-bm-close]').forEach(function (button) {
+    button.addEventListener('click', closeDialog);
+  });
   $('bm-clear').addEventListener('click', clearForm);
   $('bm-fetch').addEventListener('click', function () { fetchData('fetch_metadata', 'metadata'); });
   const aiButton = $('bm-fetch-ai');
@@ -252,13 +275,17 @@ _LIST_SCRIPT = """
       icon: $('bm-icon').value
     });
     notify(result.message || (result.ok ? 'Saved.' : 'Could not save.'), !result.ok);
-    if (result.ok) location.reload();
+    if (result.ok) {
+      closeDialog();
+      location.reload();
+    }
   });
   document.querySelectorAll('[data-bookmark-edit]').forEach(function (button) {
     button.addEventListener('click', async function () {
       const result = await api({ action: 'get', id: button.dataset.bookmarkEdit });
       if (!result.ok) { notify(result.message || 'Bookmark not found.', true); return; }
       const item = result.bookmark;
+      clearForm();
       $('bm-id').value = item.id;
       $('bm-url').value = item.url;
       $('bm-title').value = item.title;
@@ -269,7 +296,7 @@ _LIST_SCRIPT = """
       $('bm-form-title').textContent = 'Edit bookmark';
       $('bm-fetch-status').textContent = 'Editing an existing bookmark.';
       syncIconField();
-      $('bm-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      openDialog();
     });
   });
   document.querySelectorAll('[data-bookmark-delete]').forEach(function (button) {
@@ -350,7 +377,7 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
 
     if not entries:
         cards = (
-            '<p class="text-sm opacity-70">No bookmarks yet. Add the first one below.</p>'
+            '<p class="text-sm opacity-70">No bookmarks yet. Use New bookmark to add the first one.</p>'
         )
     elif not filtered:
         cards = '<p class="text-sm opacity-70">No bookmarks match this search or tag filter.</p>'
@@ -370,7 +397,8 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
       <h1 class="text-2xl font-semibold">Bookmarks</h1>
       <p class="text-sm text-base-content/60">Save important links with their tags, description and icon.</p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
+      <button class="btn btn-sm btn-primary" type="button" id="bm-new">New bookmark</button>
       <a class="btn btn-sm" href="/bookmarks/list">Refresh</a>
       <a class="btn btn-sm" href="/bookmarks/settings">Settings</a>
     </div>
@@ -407,9 +435,12 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
 
   <section class="space-y-3">{cards}</section>
 
-  <section class="card bg-base-100 border border-base-300" id="bm-form-card">
-    <div class="card-body gap-3">
-      <h2 class="card-title text-lg" id="bm-form-title">New bookmark</h2>
+  <dialog id="bm-dialog" class="modal">
+    <div class="modal-box max-w-3xl">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <h2 class="card-title text-lg" id="bm-form-title">New bookmark</h2>
+        <button class="btn btn-sm btn-ghost" type="button" data-bm-close aria-label="Close">Close</button>
+      </div>
       <form id="bm-form" class="grid gap-3">
         <input type="hidden" id="bm-id" value="">
         <div class="grid gap-3">
@@ -462,9 +493,9 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
             <span id="bm-icon-preview" class="flex items-center gap-2"></span>
           </div>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn btn-primary btn-sm" type="submit">Save bookmark</button>
+        <div class="modal-action">
           <button class="btn btn-sm" type="button" id="bm-clear">Clear form</button>
+          <button class="btn btn-primary btn-sm" type="submit">Save bookmark</button>
         </div>
         <p class="text-xs text-base-content/60">
           Saved state lives in <code>runtime/plugin_data/bookmarks/</code>, outside the
@@ -472,7 +503,8 @@ def render_list(query: dict[str, list[str]]) -> dict[str, str]:
         </p>
       </form>
     </div>
-  </section>
+    <form method="dialog" class="modal-backdrop"><button type="submit">close</button></form>
+  </dialog>
 </div>
 {_LIST_SCRIPT}"""
     return {"{{BOOKMARKS}}": markup}
@@ -691,7 +723,8 @@ def render_settings(query: dict[str, list[str]]) -> dict[str, str]:
     estimate_note = (
         f"One fetch sends about {core.AI_INPUT_TOKEN_ESTIMATE + max(content_chars, 0) // 4:,} "
         f"input tokens (system prompt, URL and up to {content_chars:,} characters of page "
-        f"content) and about {core.AI_OUTPUT_TOKEN_ESTIMATE} output tokens. Actual usage "
+        f"content) and about {core.AI_OUTPUT_TOKEN_ESTIMATE} output tokens including a "
+        "reasoning reserve for thinking models. Actual usage "
         "and prices come from the provider and may differ."
     )
 

@@ -50,7 +50,7 @@ MAX_ICON = 300_000
 MAX_HTML_BYTES = 1_500_000
 MAX_AI_CHARS = 12_000
 AI_INPUT_TOKEN_ESTIMATE = 700  # system prompt + URL and JSON envelope
-AI_OUTPUT_TOKEN_ESTIMATE = 350
+AI_OUTPUT_TOKEN_ESTIMATE = 1600  # answer plus the reasoning budget of thinking models
 AI_TIMEOUT = 90
 
 ID_RE = re.compile(r"^[a-f0-9]{16}$")
@@ -112,6 +112,15 @@ def _load_core_modules() -> None:
 def core_available() -> bool:
     _load_core_modules()
     return _ai_manager is not None and _core_db is not None
+
+
+def _open(request: Request, timeout: float):
+    """Open a request with the core CA-aware helper, or stdlib as a fallback."""
+    _load_core_modules()
+    if _http_client is not None:
+        return _http_client.urlopen(request, timeout)
+    from urllib.request import urlopen  # pragma: no cover - core normally loads
+    return urlopen(request, timeout=timeout)
 
 
 # --- small helpers ---------------------------------------------------------------
@@ -724,11 +733,7 @@ def _http_get(url: str, timeout: float = 12.0) -> tuple[str, str]:
         },
         method="GET",
     )
-    if _http_client is not None:
-        opener = _http_client.urlopen
-    else:  # pragma: no cover - core import normally succeeds
-        from urllib.request import urlopen as opener  # type: ignore
-    with opener(request, timeout) as response:
+    with _open(request, timeout) as response:
         charset = "utf-8"
         content_type = str(response.headers.get("Content-Type") or "")
         match = re.search(r"charset=([\w-]+)", content_type, re.IGNORECASE)
@@ -834,12 +839,57 @@ def _parse_ai_payload(text: str) -> dict[str, Any] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    title = _clean(payload.get("title"), MAX_TITLE)
-    description = _clean(payload.get("description"), 280)
-    tags = normalize_tags(payload.get("tags"))[:6]
+    if isinstance(payload.get("bookmark"), dict):
+        payload = payload["bookmark"]
+    title = _clean(
+        payload.get("title") or payload.get("name") or payload.get("Name"), MAX_TITLE
+    )
+    description = _clean(
+        payload.get("description") or payload.get("summary") or payload.get("Summary"),
+        280,
+    )
+    tags = normalize_tags(
+        payload.get("tags") or payload.get("keywords") or payload.get("Tags")
+    )[:6]
     if not title and not description:
         return None
     return {"title": title, "description": description, "tags": tags}
+
+
+def _completion_parts(raw: bytes) -> tuple[str, str, str] | None:
+    """Return (content, finish_reason, reasoning) from a chat completion."""
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        choices = parsed.get("choices") if isinstance(parsed, dict) else None
+        choice = choices[0] if choices else {}
+        message = choice.get("message") if isinstance(choice, dict) else {}
+        content = message.get("content") if isinstance(message, dict) else ""
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text") or "") for part in content if isinstance(part, dict)
+            )
+        return (
+            str(content or ""),
+            str(choice.get("finish_reason") or "") if isinstance(choice, dict) else "",
+            str(message.get("reasoning") or "") if isinstance(message, dict) else "",
+        )
+    except (ValueError, KeyError, IndexError, TypeError, UnicodeDecodeError):
+        return None
+
+
+def _provider_error(status: int, raw: bytes) -> str:
+    detail = ""
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        message = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(message, dict):
+            detail = str(message.get("message") or "")
+        elif message:
+            detail = str(message)
+    except (ValueError, UnicodeDecodeError):
+        detail = ""
+    suffix = f": {_clean(detail, 160)}" if detail else "."
+    return f"The AI provider returned HTTP {status}{suffix}"
 
 
 def _chat_completion(
@@ -853,7 +903,9 @@ def _chat_completion(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0,
-        "max_tokens": 600,
+        # Thinking models spend part of this on reasoning before the JSON
+        # answer, so 600 is too small even though the answer itself is short.
+        "max_tokens": 2000,
         "response_format": {"type": "json_object"},
     }
 
@@ -869,12 +921,8 @@ def _chat_completion(
             },
             method="POST",
         )
-        if _http_client is not None:
-            opener = _http_client.urlopen
-        else:  # pragma: no cover
-            from urllib.request import urlopen as opener  # type: ignore
         try:
-            with opener(request, AI_TIMEOUT) as response:
+            with _open(request, AI_TIMEOUT) as response:
                 return int(getattr(response, "status", 200)), response.read(2_000_000), ""
         except HTTPError as exc:
             return int(exc.code), exc.read(20_000), ""
@@ -891,27 +939,41 @@ def _chat_completion(
         if status == 0:
             return None, error
     if status != 200:
-        detail = ""
-        try:
-            parsed = json.loads(raw.decode("utf-8", errors="replace"))
-            message = parsed.get("error") if isinstance(parsed, dict) else None
-            if isinstance(message, dict):
-                detail = str(message.get("message") or "")
-            elif message:
-                detail = str(message)
-        except (ValueError, UnicodeDecodeError):
-            detail = ""
-        suffix = f": {_clean(detail, 160)}" if detail else "."
-        return None, f"The AI provider returned HTTP {status}{suffix}"
-    try:
-        parsed = json.loads(raw.decode("utf-8", errors="replace"))
-        choices = parsed.get("choices") if isinstance(parsed, dict) else None
-        content = choices[0]["message"]["content"] if choices else ""
-    except (ValueError, KeyError, IndexError, TypeError, UnicodeDecodeError):
+        return None, _provider_error(status, raw)
+    parts = _completion_parts(raw)
+    if parts is None:
         return None, "The AI provider did not return a usable completion."
-    data = _parse_ai_payload(str(content or ""))
-    if data is None:
+    content, finish_reason, reasoning = parts
+
+    # A reasoning model can exhaust a small output budget before writing the
+    # answer. Retry once with a larger budget before giving up.
+    if not content.strip() and finish_reason == "length":
+        payload["max_tokens"] = 4000
+        status, raw, error = send(payload)
+        if status == 0:
+            return None, error
+        if status != 200:
+            return None, _provider_error(status, raw)
+        parts = _completion_parts(raw)
+        if parts is None:
+            return None, "The AI provider did not return a usable completion."
+        content, finish_reason, reasoning = parts
+
+    if not content.strip():
+        if finish_reason == "length":
+            return None, (
+                "The model hit its token limit before writing metadata. "
+                "Raise the output budget or choose a non-reasoning model."
+            )
+        if reasoning:
+            return None, (
+                "The model returned reasoning but no bookmark metadata. "
+                "Choose a non-reasoning model or retry."
+            )
         return None, "The AI reply did not contain bookmark metadata."
+    data = _parse_ai_payload(content)
+    if data is None:
+        return None, "The AI reply did not contain usable bookmark metadata."
     return data, ""
 
 

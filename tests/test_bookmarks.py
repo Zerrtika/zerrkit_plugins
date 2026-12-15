@@ -8,6 +8,7 @@ local HTTP page. AI and Spider calls are stubbed so no key or network is needed.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -146,6 +147,10 @@ class BookmarksPluginTests(unittest.TestCase):
         page = markup["{{BOOKMARKS}}"]
         for text in ("New bookmark", "Fetch data", "Fetch data via AI", "disabled", "Save bookmark"):
             self.assertIn(text, page)
+        self.assertIn('id="bm-dialog" class="modal"', page)
+        self.assertIn('id="bm-new"', page)
+        self.assertIn("openDialog()", page)
+        self.assertNotIn('id="bm-form-card"', page)
         settings = self.pages.render_settings({})["{{SETTINGS}}"]
         for text in ("Suggested models", "Compile search index", "Save AI settings"):
             self.assertIn(text, settings)
@@ -174,6 +179,72 @@ class BookmarksPluginTests(unittest.TestCase):
         })
         self.assertFalse(result["ok"])
         self.assertIn("model", result["error"].lower())
+
+    def test_ai_metadata_accepts_alternate_json_keys(self) -> None:
+        parsed = self.pages.core._parse_ai_payload(
+            'Here is the metadata:\n'
+            '{"Name": "Example", "Summary": "Short summary.", "Tags": "a, b"}\n'
+        )
+        self.assertEqual(parsed["title"], "Example")
+        self.assertEqual(parsed["description"], "Short summary.")
+        self.assertEqual(parsed["tags"], ["a", "b"])
+
+    def test_reasoning_model_retries_with_larger_output_budget(self) -> None:
+        class Response:
+            status = 200
+
+            def __init__(self, body):
+                self.body = body
+
+            def read(self, limit=-1):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        class Opener:
+            def __init__(self):
+                self.calls = []
+
+            def urlopen(self, request, timeout):
+                body = json.loads(request.data.decode("utf-8"))
+                self.calls.append(body)
+                if len(self.calls) == 1:
+                    # Thinking model used the whole budget on reasoning.
+                    payload = {
+                        "choices": [{
+                            "message": {"content": None, "reasoning": "thinking"},
+                            "finish_reason": "length",
+                        }]
+                    }
+                else:
+                    payload = {
+                        "choices": [{
+                            "message": {
+                                "content": '{"title": "Licence manager", '
+                                           '"description": "Sells desktop licences.", '
+                                           '"tags": ["licensing"]}',
+                            },
+                            "finish_reason": "stop",
+                        }]
+                    }
+                return Response(json.dumps(payload).encode("utf-8"))
+
+        core = self.pages.core
+        core._ai_manager = object()  # keep the fake transport below
+        core._http_client = Opener()
+        data, error = core._chat_completion(
+            "https://ai.example/v1", "key", "meta/muse-ember-1.1:free", "page"
+        )
+        self.assertEqual(error, "")
+        self.assertEqual(data["title"], "Licence manager")
+        self.assertEqual(len(core._http_client.calls), 2)
+        self.assertEqual(core._http_client.calls[0]["max_tokens"], 2000)
+        self.assertEqual(core._http_client.calls[1]["max_tokens"], 4000)
+
 
 
 if __name__ == "__main__":
